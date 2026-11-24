@@ -293,6 +293,9 @@ def registra_tutti_i_moduli(GestioneSpese):
     from moduli.mostra_ricorrenza_popup import mostra_ricorrenza_popup, reset_ricorrenza_popup
     _registra(mostra_ricorrenza_popup, reset_ricorrenza_popup)
 
+    from moduli.suggerisci_ricorrenze import mostra_suggerisci_ricorrenze
+    _registra(mostra_suggerisci_ricorrenze)
+
     from moduli.launch_qr_svg_generator import launch_qr_svg_generator
     _registra(launch_qr_svg_generator)
     

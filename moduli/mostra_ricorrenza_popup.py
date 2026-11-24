@@ -529,6 +529,14 @@ def mostra_ricorrenza_popup(self):
     self.btn_modifica_ricorrenza.image = self.icone_gui.get("report")
     self.btn_modifica_ricorrenza.pack(side="left", padx=4)
     self.btn_modifica_ricorrenza.bind("<Button-1>", lambda e: self.mostra_lista_ricorrenze())
+    _ico_sugg = self.icone_gui.get("luce")
+    self.btn_suggerisci_ricorrenza = ttk.Label(
+        btn_frame, image=_ico_sugg,
+        text=" Suggerisci" if _ico_sugg else " 💡 Suggerisci", compound="left", cursor="hand2", background=self.COLOR_WIDGET_BG, font=("Arial", 9, "bold")
+    )
+    self.btn_suggerisci_ricorrenza.image = _ico_sugg
+    self.btn_suggerisci_ricorrenza.pack(side="left", padx=4)
+    self.btn_suggerisci_ricorrenza.bind("<Button-1>", lambda e: self.mostra_suggerisci_ricorrenze())
     self.btn_chiudi_ricorrenza = ttk.Label(
         btn_frame, image=self.icone_gui.get("chiudi"),
         text=" Chiudi", compound="left", cursor="hand2", background=self.COLOR_WIDGET_BG, font=("Arial", 9, "bold")
