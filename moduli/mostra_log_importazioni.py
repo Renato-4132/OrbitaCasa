@@ -223,24 +223,24 @@ def mostra_log_importazioni(self):
         if not sel:
             self.show_custom_warning("Attenzione", "Seleziona una o più righe (Ctrl+clic, Maiusc+clic, oppure Seleziona Tutto).")
             return
-        _solo_log = [i for i in sel if str(tree.item(i, "values")[1]).strip().upper() in ("SALTATA", "DOPPIA")]
+        _solo_log = [i for i in sel if str(tree.item(i, "values")[1]).strip().upper() in ("SALTATA", "DOPPIA", "CANC")]
         _con_spesa = len(sel) - len(_solo_log)
         _riga = lambda n: f"{n} riga" if n == 1 else f"{n} righe"
         if _con_spesa == 0:
-            _txt = (f"Rimuovere {_riga(len(sel))} dal log?\n\nSono doppioni o movimenti saltati: "
+            _txt = (f"Rimuovere {_riga(len(sel))} dal log?\n\nSono doppioni, movimenti saltati o cancellati: "
                     f"nessuna spesa viene cancellata dal database.")
         else:
             _txt = (f"Eliminare {_riga(len(sel))} selezionate?\n\nVengono cancellate le spese corrispondenti "
                     f"dal database e le righe dal log. Operazione non annullabile.")
             if _solo_log:
-                _txt += (f"\n\n{_riga(len(_solo_log))} (SALTATA/DOPPIA) verranno tolte solo dal log, "
+                _txt += (f"\n\n{_riga(len(_solo_log))} (SALTATA/DOPPIA/CANC) verranno tolte solo dal log, "
                          f"senza toccare le spese.")
         if not self.show_custom_askyesno("Elimina a blocco", _txt):
             return
         eliminate = mancanti = 0
         for iid in sel:
             v = tree.item(iid, "values")
-            if str(v[1]).strip().upper() in ("SALTATA", "DOPPIA"):
+            if str(v[1]).strip().upper() in ("SALTATA", "DOPPIA", "CANC"):
                 continue
             giorno = _parse_data_flessibile(v[2])
             try:
@@ -288,6 +288,8 @@ def mostra_log_importazioni(self):
         scartate = 0
         for iid, n_riga in idx_riga.items():
             v = tree.item(iid, "values")
+            if str(v[1]).strip().upper() == "CANC":
+                continue
             if str(v[1]).strip().upper() in ("SALTATA", "DOPPIA"):
                 orfane.append(n_riga)
                 scartate += 1

@@ -124,6 +124,15 @@ def _valida(e):
     return None
 
 
+def _log_sync(tipo_log, data_mov, voce):
+    try:
+        from moduli import log_importazioni as _li
+        _li.scrivi_riga(tipo_log, data_mov, voce.descrizione, voce.importo,
+                        str(getattr(voce, "tipo", "") or "Uscita"), voce.categoria, voce)
+    except Exception as ex:
+        print(f"Sync: log: {ex}")
+
+
 def _applica(tk_app, upsert, elimina, categorie_nuove):
     from moduli.modello_spesa import SpesaEntry
     esito = {"applicati": [], "eliminati": [], "rifiutati": []}
@@ -183,6 +192,8 @@ def _applica(tk_app, upsert, elimina, categorie_nuove):
                 if not lista:
                     del tk_app.spese[pos[0]]
             tk_app.spese.setdefault(d_nuova, []).append(nuovo)
+            if dv_att is None:
+                _log_sync("SYNC", d_nuova, nuovo)
             mappa = _mappa_id(tk_app)
             toccato = True
             esito["applicati"].append({
@@ -206,6 +217,7 @@ def _applica(tk_app, upsert, elimina, categorie_nuove):
                 continue
             pos = mappa[sid]
             lista = tk_app.spese[pos[0]]
+            _log_sync("CANC", d_att, lista[pos[1]])
             lista.pop(pos[1])
             if not lista:
                 del tk_app.spese[pos[0]]
