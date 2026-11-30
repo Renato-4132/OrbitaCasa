@@ -1312,7 +1312,7 @@ def utenze(self):
             chiave_succ = f"{m_num + 1:02d}/{a_num}" if m_num < 12 else None
         except ValueError:
             m_num, a_num, chiave_succ = 0, "", None
-        if chiave_succ:
+        if chiave_succ and utenza != "Luce":
             for iid in items:
                 if str(tree.item(iid)['values'][0]) == chiave_succ:
                     iid_succ = iid
@@ -1322,7 +1322,7 @@ def utenze(self):
             next_att_f = float(next_att)
             next_cons = round(max(0.0, next_att_f - att), 2)
             tree.item(iid_succ, values=(next_mese, att, next_att_f, next_cons, _fmt_stima(utenza, next_cons)))
-        elif m_num == 12 and a_num.isdigit():
+        elif m_num == 12 and a_num.isdigit() and utenza != "Luce":
             _propaga_a_gennaio(utenza, str(int(a_num) + 1), att)
         salva_letture_utenza(utenza)
         fv['prec_var'].set(f"{prec:.2f}")
@@ -2079,7 +2079,6 @@ def utenze(self):
         return max(trovati)[1] if trovati else None
 
     def _confronta_documenti_tutte():
-        # nessuna verifica/analisi: apre l'ultimo documento di ogni utenza
         _cache_reg["ts"] = 0.0
         aperti = 0
         for u in utenze:
