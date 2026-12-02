@@ -541,6 +541,76 @@ def apri_registrazione(self):
         entry_key.delete(0, "end")
         entry_key.insert(0, testo.strip())
     btn_incolla.bind("<Button-1>", _incolla_key)
+    def _finestra_mail_manuale(codice, corpo, aperta):
+        esistente = getattr(win, "_dlg_mail_manuale", None)
+        try:
+            if esistente is not None and esistente.winfo_exists():
+                esistente.lift()
+                esistente.focus_force()
+                return
+        except Exception:
+            pass
+        d = tk.Toplevel(win)
+        win._dlg_mail_manuale = d
+        d.title("Richiesta licenza")
+        d.configure(bg=self.COLOR_TOPLEVEL)
+        d.transient(win)
+        d.resizable(False, False)
+        intro = ("Se la mail non si è aperta o non riesci a inviarla, scrivi tu a mano da qualsiasi posta (anche webmail)."
+                 if aperta else
+                 "Non è stato possibile aprire il programma di posta. Scrivi tu a mano da qualsiasi posta (anche webmail).")
+        tk.Label(d, text=intro, bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 10, "bold"),
+                 wraplength=440, justify="center").pack(padx=20, pady=(16, 10))
+        esito = tk.Label(d, text="", bg=self.COLOR_TOPLEVEL, fg="#43A047", font=("Arial", 9, "bold"))
+        def _copia(testo, nome):
+            self.clipboard_clear()
+            self.clipboard_append(testo)
+            esito.config(text=f"{nome} copiato negli appunti.")
+        def _riga(titolo, valore, nome):
+            tk.Label(d, text=titolo, bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 9)).pack(pady=(6, 0))
+            f = tk.Frame(d, bg=self.COLOR_TOPLEVEL)
+            f.pack(padx=20, pady=(2, 0))
+            e = ttk.Entry(f, width=44, font=("Arial", 10, "bold"), justify="center")
+            e.insert(0, valore)
+            e.config(state="readonly")
+            e.pack(side="left", padx=(0, 6))
+            lc = _lbl_ico(f, "anagrafica", "📋", "Copia", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
+                          cursor="hand2", font=("Arial", 9, "bold"))
+            lc.pack(side="left")
+            lc.bind("<Button-1>", lambda e: _copia(valore, nome))
+        _riga("Scrivi a:", "helporbitacasa@gmail.com", "Indirizzo")
+        _riga("Oggetto:", f"Licenza {_app.NAME}", "Oggetto")
+        _riga("Scrivi nel messaggio questo codice dispositivo:", codice, "Codice")
+        esito.pack(pady=(8, 0))
+        fb = tk.Frame(d, bg=self.COLOR_TOPLEVEL)
+        fb.pack(pady=(10, 16))
+        lm = _lbl_ico(fb, "anagrafica", "📋", "Copia messaggio completo", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
+                      cursor="hand2", font=("Arial", 9, "bold"))
+        lm.pack(side="left", padx=8)
+        lm.bind("<Button-1>", lambda e: _copia(corpo, "Messaggio"))
+        def _chiudi_dlg():
+            try:
+                d.grab_release()
+            except Exception:
+                pass
+            d.destroy()
+            try:
+                win.grab_set()
+                win.focus_force()
+            except Exception:
+                pass
+        _mk_btn(fb, img_chiudi, "Chiudi", _chiudi_dlg).pack(side="left", padx=8)
+        d.protocol("WM_DELETE_WINDOW", _chiudi_dlg)
+        d.bind("<Escape>", lambda e: _chiudi_dlg())
+        d.update_idletasks()
+        try:
+            x = win.winfo_rootx() + max(0, (win.winfo_width() - d.winfo_width()) // 2)
+            y = win.winfo_rooty() + max(0, (win.winfo_height() - d.winfo_height()) // 2)
+            d.geometry(f"+{x}+{y}")
+            d.grab_set()
+        except Exception:
+            pass
+        d.focus_force()
     def _rinnova():
         num_mov = sum(len(v) for v in self.spese.values()) if hasattr(self, 'spese') else 0
         giorni_utilizzo = "?"
@@ -570,7 +640,11 @@ def apri_registrazione(self):
             f"In attesa di istruzioni.\n\nGrazie"
         )
         url = "mailto:helporbitacasa@gmail.com?subject=" + urllib.parse.quote(f"Licenza {_app.NAME}") + "&body=" + urllib.parse.quote(corpo)
-        webbrowser.open(url)
+        try:
+            _aperta = bool(webbrowser.open(url))
+        except Exception:
+            _aperta = False
+        _finestra_mail_manuale(_cod_mail, corpo, _aperta)
     def conferma():
         import json
         key = entry_key.get().strip()
