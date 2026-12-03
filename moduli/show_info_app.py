@@ -26,6 +26,9 @@ def show_info_app(self):
     def apri_github(event):
         webbrowser.open(f"https://github.com/{_app.REPO_OWNER}/{_app.REPO_NAME}")
 
+    def apri_finanza_cafona(event):
+        webbrowser.open("https://finanzacafona.it/")
+
     url_app = {"v": "https://github.com/Renato-4132/OrbitaNotify/releases/latest"}
 
     url_android = {"v": "https://github.com/Renato-4132/OrbitaCasa-Android/releases/latest"}
@@ -526,10 +529,10 @@ def show_info_app(self):
     tk.Label(main_frame, text=f"Versione {VERSION} © 2026 Renato-4132 — Tutti i diritti riservati", font=("Arial", 9), bg=self.COLOR_TOPLEVEL, fg="gray").pack()
     links_frame = tk.Frame(main_frame, bg=self.COLOR_TOPLEVEL)
     links_frame.pack(pady=5)
-    for ico_key, txt, cmd in [("email", " Email", apri_email), ("github", " GitHub", apri_github), ("studio", " Manuale Online", apri_manuale), ("studio", " Manuale Risparmio", apri_manuale_risparmio), ("docker", " Docker", apri_docker), ("mobile", " OrbitaCasa Android", apri_app_orbitacasa), ("mobile", " App Notify", apri_app_android), ("mobile", " App Web", apri_app_web), ("python", " Python", apri_link_python)]:
+    for ico_key, txt, cmd in [("email", " Email", apri_email), ("github", " GitHub", apri_github), ("studio", " Manuale Online", apri_manuale), ("studio", " Manuale Risparmio", apri_manuale_risparmio), ("docker", " Docker", apri_docker), ("finanza", " Finanza Cafona", apri_finanza_cafona), ("mobile", " OrbitaCasa Android", apri_app_orbitacasa), ("mobile", " App Notify", apri_app_android), ("mobile", " App Web", apri_app_web), ("python", " Python", apri_link_python)]:
         img = self.icone_gui.get(ico_key)
         _evid = cmd is apri_app_orbitacasa
-        lbl = tk.Label(links_frame, text=txt, image=img, compound="left",
+        lbl = tk.Label(links_frame, text=txt if img else "🌐" + txt, image=img, compound="left",
                        fg="#e67e22" if _evid else "#3498db", bg=self.COLOR_TOPLEVEL, cursor="hand2",
                        font=("Arial", 9, "bold") if _evid else ("Arial", 9))
         lbl.image = img
