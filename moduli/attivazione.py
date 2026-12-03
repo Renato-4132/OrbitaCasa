@@ -265,7 +265,7 @@ def verify_environment(self):
     self._splash_reg = splash
     splash.overrideredirect(True)
     splash.attributes("-topmost", True)
-    w, h = 450, 560
+    w, h = 650, 560
     x = (splash.winfo_screenwidth() // 2) - (w // 2)
     y = (splash.winfo_screenheight() // 2) - (h // 2)
     splash.geometry(f"{w}x{h}+{x}+{y}")
@@ -307,7 +307,7 @@ def verify_environment(self):
         fg=self.TEXT_COLOR,
         bg=self.COLOR_BACKGROUND,
         justify="center",
-        wraplength=380,
+        wraplength=580,
         anchor="n",
         height=8
     )
@@ -341,7 +341,7 @@ def verify_environment(self):
                    "Non vengono inviati dati contabili né documenti. "
                    "Cliccando «Ok, procedi» ne prendi atto."),
              font=("Arial", 8), fg=self.TEXT_COLOR, bg=self.COLOR_BACKGROUND,
-             wraplength=400, justify="center").pack(side=tk.TOP, pady=(8, 0))
+             wraplength=500, justify="center").pack(side=tk.TOP, pady=(8, 0))
     def _abilita_conferma(event=None):
         btn_si.config(fg=self.COLOR_GREEN_SMOOTH, cursor="hand2")
         btn_si.bind("<Button-1>", lambda e: _si())
@@ -847,7 +847,7 @@ def apri_registrazione(self):
     frame_btn.pack(pady=15)
     btn_registra_frame = _mk_btn(frame_btn, img_check, "Registra", conferma)
     btn_registra_frame.pack(side="left", padx=5)
-    _mk_btn(frame_btn, img_check,  "Ottieni",  _rinnova).pack(side="left", padx=5)
+    _mk_btn(frame_btn, img_check,  "Richiedi Licenza",  _rinnova).pack(side="left", padx=5)
     def _chiudi():
         _ripristina_binding_registrazione(self)
         win.destroy()
