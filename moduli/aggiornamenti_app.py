@@ -235,6 +235,7 @@ def _check_librerie_in_background(self):
     LIBRERIE = [pkg for pkg, _ in LIBRERIE_PIP_INFO if pkg != "pip"]
     if platform.system() == "Windows":
         LIBRERIE.append("pywin32")
+    LIBRERIE.append("pyopenssl")
     def _check():
         aggiornabili = 0
         falliti = 0
@@ -977,6 +978,11 @@ def aggiorna_librerie_pip(self):
     LIBRERIE = list(LIBRERIE_PIP_INFO)
     if platform.system() == "Windows":
         LIBRERIE.append(("pywin32", "Stampa Windows"))
+    try:
+        metadata.version("pyopenssl")
+        LIBRERIE.append(("pyopenssl", "Supporto SSL (pyOpenSSL)"))
+    except metadata.PackageNotFoundError:
+        pass
     def _versione_installata(pkg):
         try:
             return metadata.version(pkg)
