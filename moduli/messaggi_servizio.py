@@ -101,6 +101,10 @@ def _registra_licenza_da_messaggio(self, msg):
                 pass
         with open(_app.REG_FILE, "w") as fh:
             json.dump({"key": key, "data_registrazione": datetime.date.today().isoformat()}, fh)
+        try:
+            os.remove(os.path.join(os.path.dirname(_app.REG_FILE), "richiesta_licenza.json"))
+        except OSError:
+            pass
         if os.path.exists(_app.SYNC_CHK_FILE):
             os.remove(_app.SYNC_CHK_FILE)
         threading.Thread(

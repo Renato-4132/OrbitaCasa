@@ -115,10 +115,9 @@ def _decodifica_licenza(key, fernet=None, dati_reg=None):
         scadenza = (datetime.date.fromisoformat(scadenza) + datetime.timedelta(days=bonus)).isoformat()
     return dev, scadenza
 
-def verify_environment_update(self, tipo_install="UNKNOWN", rating=0, provenienza=""):
+def verify_environment_update(self, tipo_install="UNKNOWN", rating=0, provenienza="", contatto=""):
     import __main__ as _app
-    if getattr(_app, "DISABILITA_SYNC_MODULI_TEST", False):
-        return False
+    _app._ultimo_errore_invio = ""
     VERSION = _app.VERSION
     _get_device_id = _app._get_device_id
     try:
@@ -138,11 +137,15 @@ def verify_environment_update(self, tipo_install="UNKNOWN", rating=0, provenienz
                 cod_str = f" - COD={_get_device_id()}.{_identita_dispositivo()[1]}"
             except Exception:
                 pass
-            data_str = f"{uid} - {tipo_install}{ver_str} - OS={os_info} - MOV={num_mov}{prov_str}{cod_str}"
+            mail_str = f" - MAIL={str(contatto).strip()[:80]}" if contatto else ""
+            data_str = f"{uid} - {tipo_install}{ver_str} - OS={os_info} - MOV={num_mov}{prov_str}{cod_str}{mail_str}"
             payload = {f_id: data_str, "draftResponse": '[]', "pageHistory": "0"}
-            requests.post(target, data=payload, timeout=7)
-            return True
-    except Exception:
+            _r = requests.post(target, data=payload, timeout=7)
+            if not _r.ok:
+                _app._ultimo_errore_invio = f"il server ha risposto HTTP {_r.status_code}"
+            return bool(_r.ok)
+    except Exception as _e_inv:
+            _app._ultimo_errore_invio = f"{type(_e_inv).__name__}: {str(_e_inv)[:120]}"
             return False
 
 def _calcola_fingerprint_moduli(path_locale):
@@ -541,8 +544,51 @@ def apri_registrazione(self):
         entry_key.delete(0, "end")
         entry_key.insert(0, testo.strip())
     btn_incolla.bind("<Button-1>", _incolla_key)
-    def _finestra_mail_manuale(codice, corpo, aperta):
-        esistente = getattr(win, "_dlg_mail_manuale", None)
+    ATTESA_ORE = 24
+    def _file_richiesta():
+        return os.path.join(os.path.dirname(REG_FILE), "richiesta_licenza.json")
+    def _cancella_richiesta():
+        try:
+            os.remove(_file_richiesta())
+        except OSError:
+            pass
+    def _leggi_richiesta(cod):
+        import json
+        try:
+            with open(_file_richiesta()) as fh:
+                r = json.load(fh)
+            if r.get("codice") != cod:
+                return None
+            r["_dt"] = datetime.datetime.fromisoformat(r["data"])
+            return r
+        except Exception:
+            return None
+    def _salva_richiesta(cod, contatto):
+        import json
+        try:
+            with open(_file_richiesta(), "w") as fh:
+                json.dump({"data": datetime.datetime.now().isoformat(timespec="seconds"),
+                           "codice": cod, "contatto": contatto}, fh)
+        except Exception:
+            pass
+    def _via_email(cod_mail, contatto=""):
+        corpo = (
+            f"Salve,\n\nVorrei ottenere/rinnovare la mia licenza {_app.NAME}.\n\n"
+            f"Codice dispositivo: {cod_mail}\n"
+            + (f"Email: {contatto}\n" if contatto else "")
+            + f"Licenza: {self.topic_unico}\n"
+            f"Versione: {VERSION}\n"
+            f"Utente: {PROFILO_ATTIVO if PROFILO_ATTIVO != 'Principale' else self.current_folder}\n\n"
+            f"In attesa di istruzioni.\n\nGrazie"
+        )
+        url = "mailto:helporbitacasa@gmail.com?subject=" + urllib.parse.quote(f"Licenza {_app.NAME}") + "&body=" + urllib.parse.quote(corpo)
+        try:
+            return bool(webbrowser.open(url))
+        except Exception:
+            return False
+    def _rinnova():
+        import re
+        esistente = getattr(win, "_dlg_richiesta", None)
         try:
             if esistente is not None and esistente.winfo_exists():
                 esistente.lift()
@@ -550,44 +596,130 @@ def apri_registrazione(self):
                 return
         except Exception:
             pass
+        num_mov = sum(len(v) for v in self.spese.values()) if hasattr(self, 'spese') else 0
+        giorni_utilizzo = "?"
+        try:
+            _trial_file_r = TRIAL_FILE
+            if os.path.exists(_trial_file_r):
+                import json
+                _f_r = get_fernet_licenza()
+                _primo_r = datetime.date.fromisoformat(_f_r.decrypt(json.load(open(_trial_file_r))["primo"].encode()).decode())
+                giorni_utilizzo = (datetime.date.today() - _primo_r).days
+        except Exception:
+            pass
+        try:
+            cod = f"{_get_device_id()}.{_identita_dispositivo()[1]}"
+        except Exception:
+            cod = _get_device_id()
+        precedente = _leggi_richiesta(cod)
         d = tk.Toplevel(win)
-        win._dlg_mail_manuale = d
+        win._dlg_richiesta = d
         d.title("Richiesta licenza")
         d.configure(bg=self.COLOR_TOPLEVEL)
         d.transient(win)
         d.resizable(False, False)
-        intro = ("Se la mail non si è aperta o non riesci a inviarla, scrivi tu a mano da qualsiasi posta (anche webmail)."
-                 if aperta else
-                 "Non è stato possibile aprire il programma di posta. Scrivi tu a mano da qualsiasi posta (anche webmail).")
-        tk.Label(d, text=intro, bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 10, "bold"),
-                 wraplength=440, justify="center").pack(padx=20, pady=(16, 10))
-        esito = tk.Label(d, text="", bg=self.COLOR_TOPLEVEL, fg="#43A047", font=("Arial", 9, "bold"))
-        def _copia(testo, nome):
-            self.clipboard_clear()
-            self.clipboard_append(testo)
-            esito.config(text=f"{nome} copiato negli appunti.")
-        def _riga(titolo, valore, nome):
-            tk.Label(d, text=titolo, bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 9)).pack(pady=(6, 0))
-            f = tk.Frame(d, bg=self.COLOR_TOPLEVEL)
-            f.pack(padx=20, pady=(2, 0))
-            e = ttk.Entry(f, width=44, font=("Arial", 10, "bold"), justify="center")
-            e.insert(0, valore)
-            e.config(state="readonly")
-            e.pack(side="left", padx=(0, 6))
-            lc = _lbl_ico(f, "anagrafica", "📋", "Copia", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
-                          cursor="hand2", font=("Arial", 9, "bold"))
-            lc.pack(side="left")
-            lc.bind("<Button-1>", lambda e: _copia(valore, nome))
-        _riga("Scrivi a:", "helporbitacasa@gmail.com", "Indirizzo")
-        _riga("Oggetto:", f"Licenza {_app.NAME}", "Oggetto")
-        _riga("Scrivi nel messaggio questo codice dispositivo:", codice, "Codice")
-        esito.pack(pady=(8, 0))
+        tk.Label(d, text="Richiedi la tua licenza gratuita", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
+                 font=("Arial", 11, "bold")).pack(padx=20, pady=(16, 6))
+        tk.Label(d, text=(f"Inserisci la tua email: riceverai la licenza gratuita entro {ATTESA_ORE} ore.\n"
+                          "Basta una sola richiesta, non serve reinviarla."),
+                 bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 9), wraplength=440,
+                 justify="center").pack(padx=20, pady=(0, 10))
+        tk.Label(d, text="La tua email (obbligatoria):", bg=self.COLOR_TOPLEVEL,
+                 fg=self.TEXT_COLOR, font=("Arial", 9)).pack()
+        var_mail = tk.StringVar(value=(precedente or {}).get("contatto", ""))
+        ent_mail = ttk.Entry(d, textvariable=var_mail, width=40, justify="center")
+        ent_mail.pack(pady=(2, 4))
+        tk.Label(d, text="L'email viene usata solo per inviarti la licenza e non viene condivisa con terzi.",
+                 bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 8), wraplength=440,
+                 justify="center").pack(padx=20, pady=(0, 4))
+        stato = tk.Label(d, text="", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 9, "bold"),
+                         wraplength=440, justify="center")
+        stato.pack(padx=20, pady=(4, 0))
+        occupato = {"v": False}
+        def _blocco_attivo():
+            r = _leggi_richiesta(cod)
+            if r:
+                fine = r["_dt"] + datetime.timedelta(hours=ATTESA_ORE)
+                if datetime.datetime.now() < fine:
+                    return r["_dt"], fine
+            return None
+        def _grigio(frame, grigio):
+            for w in frame.winfo_children():
+                try:
+                    w.config(fg="#777777" if grigio else self.TEXT_COLOR)
+                except Exception:
+                    pass
+        def _mostra_blocco(b):
+            stato.config(text=(f"Richiesta già inviata il {b[0]:%d/%m alle %H:%M}. "
+                               f"Attendi la risposta: potrai reinviarla dopo il {b[1]:%d/%m alle %H:%M}."),
+                         fg="#FB8C00")
+        def _invia():
+            if occupato["v"]:
+                return
+            b = _blocco_attivo()
+            if b:
+                _mostra_blocco(b)
+                return
+            mail = var_mail.get().strip()
+            if not mail:
+                stato.config(text="Inserisci la tua email per ricevere la licenza.", fg="#E53935")
+                ent_mail.focus_set()
+                return
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", mail):
+                stato.config(text="L'indirizzo email non sembra valido: controllalo e riprova.", fg="#E53935")
+                ent_mail.focus_set()
+                return
+            occupato["v"] = True
+            _grigio(btn_invia, True)
+            stato.config(text="Invio in corso...", fg=self.TEXT_COLOR)
+            esito_th = {}
+            def _lavoro():
+                try:
+                    esito_th["ok"] = bool(self.verify_environment_update(
+                        f"RICHIESTA_LICENZA_GG{giorni_utilizzo}_MOV{num_mov}", contatto=mail))
+                except Exception:
+                    esito_th["ok"] = False
+            threading.Thread(target=_lavoro, daemon=True).start()
+            def _attendi():
+                try:
+                    if not d.winfo_exists():
+                        occupato["v"] = False
+                        return
+                except Exception:
+                    occupato["v"] = False
+                    return
+                if "ok" not in esito_th:
+                    d.after(200, _attendi)
+                    return
+                occupato["v"] = False
+                if esito_th["ok"]:
+                    _salva_richiesta(cod, mail)
+                    stato.config(text=(f"✔ Richiesta inviata. Riceverai la licenza all'indirizzo indicato entro {ATTESA_ORE} ore."), fg="#43A047")
+                else:
+                    _grigio(btn_invia, False)
+                    stato.config(text=("Richiesta NON inviata: controlla la connessione e riprova più tardi, oppure usa «Via email»."
+                                       + (("\n(" + _app._ultimo_errore_invio + ")") if getattr(_app, "_ultimo_errore_invio", "") else "")), fg="#E53935")
+            d.after(200, _attendi)
         fb = tk.Frame(d, bg=self.COLOR_TOPLEVEL)
-        fb.pack(pady=(10, 16))
-        lm = _lbl_ico(fb, "anagrafica", "📋", "Copia messaggio completo", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
-                      cursor="hand2", font=("Arial", 9, "bold"))
-        lm.pack(side="left", padx=8)
-        lm.bind("<Button-1>", lambda e: _copia(corpo, "Messaggio"))
+        fb.pack(pady=(12, 16))
+        btn_invia = _mk_btn(fb, img_check, "Invia richiesta", _invia)
+        btn_invia.pack(side="left", padx=8)
+        def _apri_mail():
+            mail = var_mail.get().strip()
+            if not mail:
+                stato.config(text="Inserisci la tua email per ricevere la licenza.", fg="#E53935")
+                ent_mail.focus_set()
+                return
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", mail):
+                stato.config(text="L'indirizzo email non sembra valido: controllalo e riprova.", fg="#E53935")
+                ent_mail.focus_set()
+                return
+            if _via_email(cod, mail):
+                stato.config(text="Si è aperto il programma di posta: invia il messaggio già pronto.", fg=self.TEXT_COLOR)
+            else:
+                stato.config(text=("Non riesco ad aprire la posta. Scrivi a helporbitacasa@gmail.com "
+                                   f"indicando il codice dispositivo: {cod}"), fg="#FB8C00")
+        _mk_btn(fb, img_check, "Via email", _apri_mail).pack(side="left", padx=8)
         def _chiudi_dlg():
             try:
                 d.grab_release()
@@ -602,6 +734,10 @@ def apri_registrazione(self):
         _mk_btn(fb, img_chiudi, "Chiudi", _chiudi_dlg).pack(side="left", padx=8)
         d.protocol("WM_DELETE_WINDOW", _chiudi_dlg)
         d.bind("<Escape>", lambda e: _chiudi_dlg())
+        b0 = _blocco_attivo()
+        if b0:
+            _mostra_blocco(b0)
+            _grigio(btn_invia, True)
         d.update_idletasks()
         try:
             x = win.winfo_rootx() + max(0, (win.winfo_width() - d.winfo_width()) // 2)
@@ -611,40 +747,6 @@ def apri_registrazione(self):
         except Exception:
             pass
         d.focus_force()
-    def _rinnova():
-        num_mov = sum(len(v) for v in self.spese.values()) if hasattr(self, 'spese') else 0
-        giorni_utilizzo = "?"
-        try:
-            _trial_file_r = TRIAL_FILE
-            if os.path.exists(_trial_file_r):
-                import json
-                _f_r = get_fernet_licenza()
-                _primo_r = datetime.date.fromisoformat(_f_r.decrypt(json.load(open(_trial_file_r))["primo"].encode()).decode())
-                giorni_utilizzo = (datetime.date.today() - _primo_r).days
-        except Exception:
-            pass
-        threading.Thread(
-            target=lambda: self.verify_environment_update(f"RICHIESTA_LICENZA_GG{giorni_utilizzo}_MOV{num_mov}"),
-            daemon=True
-        ).start()
-        try:
-            _cod_mail = f"{_get_device_id()}.{_identita_dispositivo()[1]}"
-        except Exception:
-            _cod_mail = _get_device_id()
-        corpo = (
-            f"Salve,\n\nVorrei ottenere/rinnovare la mia licenza {_app.NAME}.\n\n"
-            f"Codice dispositivo: {_cod_mail}\n"
-            f"Licenza: {self.topic_unico}\n"
-            f"Versione: {VERSION}\n"
-            f"Utente: {PROFILO_ATTIVO if PROFILO_ATTIVO != 'Principale' else self.current_folder}\n\n"
-            f"In attesa di istruzioni.\n\nGrazie"
-        )
-        url = "mailto:helporbitacasa@gmail.com?subject=" + urllib.parse.quote(f"Licenza {_app.NAME}") + "&body=" + urllib.parse.quote(corpo)
-        try:
-            _aperta = bool(webbrowser.open(url))
-        except Exception:
-            _aperta = False
-        _finestra_mail_manuale(_cod_mail, corpo, _aperta)
     def conferma():
         import json
         key = entry_key.get().strip()
@@ -665,6 +767,7 @@ def apri_registrazione(self):
             with open(REG_FILE, "w") as _fr:
                 json.dump({"key": "__MASTER__", "master_token": _token_master(device_id),
                            "data_registrazione": datetime.date.today().isoformat()}, _fr)
+            _cancella_richiesta()
             self.aggiorna_titolo_finestra()
             self.show_toast("Registrazione completata.", duration=3000)
             win.destroy()
@@ -692,6 +795,7 @@ def apri_registrazione(self):
                 return
             with open(REG_FILE, "w") as _fr:
                 json.dump({"key": key, "data_registrazione": datetime.date.today().isoformat()}, _fr)
+            _cancella_richiesta()
             if os.path.exists(_sync_chk_file):
                 os.remove(_sync_chk_file)
             threading.Thread(

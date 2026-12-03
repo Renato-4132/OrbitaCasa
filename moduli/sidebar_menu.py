@@ -513,6 +513,44 @@ def _adatta_sidebar_differito(self, event=None):
             pass
     self._adatta_job = self.after(30, lambda: _adatta_sidebar(self))
 
+def _stato_trial_registra(self):
+    import __main__ as _app, os, json, datetime
+    try:
+        if getattr(self, "_lic_master", False) or os.path.exists(_app.REG_FILE):
+            return None
+        if not os.path.exists(_app.TRIAL_FILE):
+            return None
+        with open(_app.TRIAL_FILE) as fh:
+            primo = datetime.date.fromisoformat(_app.get_fernet_licenza().decrypt(json.load(fh)["primo"].encode()).decode())
+        return max(0, 10 - (datetime.date.today() - primo).days)
+    except Exception:
+        return None
+
+def _aggiorna_btn_registra(self):
+    try:
+        if not self.sidebar.winfo_exists():
+            return
+        giorni = _stato_trial_registra(self)
+        f = getattr(self, "_btn_registra", None)
+        if giorni is None:
+            if f is not None and f.winfo_exists():
+                if f in self.widgets_voci:
+                    self.widgets_voci.remove(f)
+                f.destroy()
+            self._btn_registra = None
+            _adatta_sidebar_differito(self)
+            return
+        testo = f"Registra · {giorni} gg"
+        if f is None or not f.winfo_exists():
+            f = _crea_voce_sidebar(self, "api_key", testo, self.apri_registrazione, icon_fallback="🔑")
+            f.pack_configure(after=self.lbl_logo_container)
+            self._btn_registra = f
+            _adatta_sidebar_differito(self)
+        else:
+            f._testo.config(text=testo)
+    except Exception as ex:
+        print(f"[SIDEBAR] registra: {ex}")
+
 def setup_sidebar(self):
     import __main__ as _app
     self.menu_aperto = None 
@@ -599,6 +637,13 @@ def setup_sidebar(self):
     self.after(50, lambda: _adatta_sidebar(self))
     self.after(400, lambda: _adatta_sidebar(self))
     self.configura_scorciatoie() 
+    _titolo_orig = self.aggiorna_titolo_finestra
+    def _titolo_e_registra(*a, **k):
+        r = _titolo_orig(*a, **k)
+        _aggiorna_btn_registra(self)
+        return r
+    self.aggiorna_titolo_finestra = _titolo_e_registra
+    self.after(600, lambda: _aggiorna_btn_registra(self))
 
 def pop_gestione(self):   _apri_sezione(self, "archivio")
 def pop_analisi(self):    _apri_sezione(self, "analisi")
