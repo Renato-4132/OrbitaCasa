@@ -831,7 +831,7 @@ def apri_registrazione(self):
     frame_btn.pack(pady=15)
     btn_registra_frame = _mk_btn(frame_btn, img_check, "Registra", conferma)
     btn_registra_frame.pack(side="left", padx=5)
-    _mk_btn(frame_btn, img_check,  "Ottieni",  _rinnova).pack(side="left", padx=5)
+    _mk_btn(frame_btn, img_check,  "Richiedi licenza",  _rinnova).pack(side="left", padx=5)
     def _chiudi():
         _ripristina_binding_registrazione(self)
         win.destroy()
