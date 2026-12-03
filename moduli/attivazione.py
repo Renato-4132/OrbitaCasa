@@ -265,7 +265,7 @@ def verify_environment(self):
     self._splash_reg = splash
     splash.overrideredirect(True)
     splash.attributes("-topmost", True)
-    w, h = 450, 460
+    w, h = 450, 560
     x = (splash.winfo_screenwidth() // 2) - (w // 2)
     y = (splash.winfo_screenheight() // 2) - (h // 2)
     splash.geometry(f"{w}x{h}+{x}+{y}")
@@ -288,10 +288,11 @@ def verify_environment(self):
     _testo_benvenuto = (
         f"Grazie per aver installato {NAME}!\n\n"
         "Spese, documenti, scadenze e fondo risparmio in un'unica app:\n"
-        "tutto in locale, senza cloud e senza pubblicità.\n\n"
-        "L'import automatico con AI riconosce estratti e fatture da solo.\n\n"
+        "i tuoi dati contabili e personali restano sul tuo computer, senza account e senza pubblicità.\n\n"
+        "L'import automatico con AI riconosce estratti e fatture da solo\n"
+        "(solo se lo usi, i documenti analizzati vengono inviati a Google Gemini).\n\n"
         "Hai 10 giorni di prova senza limitazioni.\n\n"
-        "Al termine, potrai richiedere la tua licenza gratuita:\n"
+        "Puoi richiedere e registrare la tua licenza gratuita in qualsiasi momento:\n"
         "Usandola guadagni punti e badge.\n"
         "Ogni nuovo livello raggiunto estende la licenza di altri 30 giorni!\n"
         "La licenza scade solo dopo 60 giorni consecutivi di inutilizzo.\n"
@@ -332,6 +333,15 @@ def verify_environment(self):
                                     values=_opzioni_provenienza, state="readonly",
                                     font=("Arial", 10, "bold"), width=38, style="Border.TCombobox")
     cmb_provenienza.pack(side=tk.TOP, pady=(2, 0))
+    tk.Label(frame_provenienza,
+             text=("Informativa: all'installazione, a ogni aggiornamento e quando richiedi o registri la licenza, "
+                   "l'app invia a un servizio online l'identificativo del dispositivo, "
+                   "la versione, il sistema operativo, un contatore di utilizzo e la risposta qui sopra; "
+                   "l'email solo se la inserisci tu. Servono per statistiche d'uso e per inviarti la licenza. "
+                   "Non vengono inviati dati contabili né documenti. "
+                   "Cliccando «Ok, procedi» ne prendi atto."),
+             font=("Arial", 8), fg=self.TEXT_COLOR, bg=self.COLOR_BACKGROUND,
+             wraplength=400, justify="center").pack(side=tk.TOP, pady=(8, 0))
     def _abilita_conferma(event=None):
         btn_si.config(fg=self.COLOR_GREEN_SMOOTH, cursor="hand2")
         btn_si.bind("<Button-1>", lambda e: _si())
@@ -629,7 +639,10 @@ def apri_registrazione(self):
         var_mail = tk.StringVar(value=(precedente or {}).get("contatto", ""))
         ent_mail = ttk.Entry(d, textvariable=var_mail, width=40, justify="center")
         ent_mail.pack(pady=(2, 4))
-        tk.Label(d, text="L'email viene usata solo per inviarti la licenza e non viene condivisa con terzi.",
+        tk.Label(d, text=("L'email, il codice dispositivo e alcuni dati d'uso (versione, sistema operativo, "
+                  "giorni di utilizzo e un contatore di utilizzo) vengono inviati a un servizio online "
+                  "e usati solo per inviarti la licenza e per statistiche d'uso. "
+                  "Inviando la richiesta ne prendi atto."),
                  bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 8), wraplength=440,
                  justify="center").pack(padx=20, pady=(0, 4))
         stato = tk.Label(d, text="", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 9, "bold"),
@@ -827,11 +840,14 @@ def apri_registrazione(self):
         for w in f.winfo_children():
             w.bind("<Button-1>", lambda e: cmd())
         return f
+    tk.Label(win, text="Registrando la licenza, l'app invia a un servizio online i dati d'uso già indicati nell'informativa.",
+             bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 8),
+             wraplength=440, justify="center").pack(pady=(2, 0))
     frame_btn = tk.Frame(win, bg=self.COLOR_TOPLEVEL)
     frame_btn.pack(pady=15)
     btn_registra_frame = _mk_btn(frame_btn, img_check, "Registra", conferma)
     btn_registra_frame.pack(side="left", padx=5)
-    _mk_btn(frame_btn, img_check,  "Richiedi licenza",  _rinnova).pack(side="left", padx=5)
+    _mk_btn(frame_btn, img_check,  "Ottieni",  _rinnova).pack(side="left", padx=5)
     def _chiudi():
         _ripristina_binding_registrazione(self)
         win.destroy()
@@ -845,6 +861,12 @@ def apri_registrazione(self):
     win.protocol("WM_DELETE_WINDOW", _chiudi)
     win.img_check  = img_check
     win.img_chiudi = img_chiudi
+    win.update_idletasks()
+    w2 = max(500, win.winfo_reqwidth())
+    h2 = win.winfo_reqheight()
+    x2 = self.winfo_rootx() + (self.winfo_width() // 2) - (w2 // 2)
+    y2 = self.winfo_rooty() + (self.winfo_height() // 2) - (h2 // 2)
+    win.geometry(f"{w2}x{h2}+{x2}+{y2}")
 
 def _licenza_valida(self):
     return getattr(self, '_lic_ok', False)
@@ -915,8 +937,8 @@ def _c_r(self):
         except (ValueError, KeyError, TypeError):
             os.remove(_reg_file)
             self.aggiorna_titolo_finestra()
-            self.show_toast("Licenza Corrotta.", duration=4000)
-            self.after(4100, self.destroy)
+            self.show_toast("Licenza corrotta: inserisci una nuova key.", duration=3000)
+            self.after(3100, self.apri_registrazione)
             return
         if raw == "__MASTER__":
             import hmac
@@ -945,21 +967,21 @@ def _c_r(self):
                 self.show_toast("Licenza obsoleta: richiedine una nuova.", duration=3000)
                 self.after(3100, self.apri_registrazione)
             else:
-                self.show_toast("Licenza Corrotta.", duration=4000)
-                self.after(4100, self.destroy)
+                self.show_toast("Licenza corrotta: inserisci una nuova key.", duration=3000)
+                self.after(3100, self.apri_registrazione)
             return
         if dev != _get_device_id():
             _metti_da_parte_licenza(_reg_file)
             self.aggiorna_titolo_finestra()
-            self.show_toast("Licenza non valida per questo dispositivo.", duration=4000)
-            self.after(4100, self.destroy)
+            self.show_toast("Licenza non valida per questo dispositivo: inserisci la key corretta.", duration=3000)
+            self.after(3100, self.apri_registrazione)
             return
         oggi = datetime.date.today()
         if oggi > _data_scad:
             os.remove(_reg_file)
             self.aggiorna_titolo_finestra()
-            self.show_toast("Licenza scaduta.", duration=4000)
-            self.after(4100, self.destroy)
+            self.show_toast("Licenza scaduta: inserisci una nuova key.", duration=3000)
+            self.after(3100, self.apri_registrazione)
             return
         _giorni_alla_scadenza = (_data_scad - oggi).days
         if scadenza != "9999-12-31" and 0 <= _giorni_alla_scadenza <= 7:
