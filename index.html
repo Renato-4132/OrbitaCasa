@@ -9,7 +9,7 @@
     <link rel="canonical" href="https://renato-4132.github.io/OrbitaCasa/">
     <meta property="og:type" content="website">
     <meta property="og:title" content="OrbitaCasa – Gestione Spese, Bollette e Risparmio Familiare">
-    <meta property="og:description" content="Gestisci spese, bollette, immobili, mutui e risparmio in un'unica app, senza cloud di default: i dati restano sul tuo PC.">
+    <meta property="og:description" content="Gestisci spese, bollette, immobili, mutui e risparmio in un'unica app, senza cloud di default: i dati restano sui tuoi dispositivi.">
     <meta property="og:image" content="https://github.com/user-attachments/assets/cc6432e4-a670-4e7c-9631-c456046707bb">
     <meta property="og:url" content="https://renato-4132.github.io/OrbitaCasa/">
     <meta property="og:locale" content="it_IT">
@@ -793,7 +793,7 @@
                                 </li>
                                 <li style="display:flex;gap:10px;align-items:flex-start;padding:8px 12px;background:rgba(249,115,22,0.06);border:1px solid rgba(249,115,22,0.18);border-radius:10px;">
                                     <span style="color:#f97316;font-weight:900;font-size:13px;min-width:24px;padding-top:1px;">61</span>
-                                    <span style="font-size:12px;color:#e2e8f0;line-height:1.45;"><strong style="color:#fff;">Chiedi all'IA da Browser</strong><br><span style="color:#94a3b8;">La chat sui tuoi dati anche dal telefono, con i dati che restano sul tuo PC</span></span>
+                                    <span style="font-size:12px;color:#e2e8f0;line-height:1.45;"><strong style="color:#fff;">Chiedi all'IA da Browser</strong><br><span style="color:#94a3b8;">La chat sui tuoi dati anche dal telefono, con i dati che restano sul tuo PC o server</span></span>
                                 </li>
                                 <li style="display:flex;gap:10px;align-items:flex-start;padding:8px 12px;background:rgba(249,115,22,0.06);border:1px solid rgba(249,115,22,0.18);border-radius:10px;">
                                     <span style="color:#f97316;font-weight:900;font-size:13px;min-width:24px;padding-top:1px;">62</span>
@@ -926,7 +926,7 @@
                         <div class="flex flex-col items-center text-center">
                             <i class="fas fa-shield-alt text-4xl text-green-500 mb-4"></i>
                             <p class="text-sm font-bold text-white mb-1">Zero Cloud di default</p>
-                            <p class="text-xs text-slate-400">Il database risiede sul tuo PC. Escono dati solo se attivi tu IA, sync mail o accesso remoto.</p>
+                            <p class="text-xs text-slate-400">I dati contabili restano sui tuoi dispositivi (PC, server o NAS, telefono) e non passano mai da server dello sviluppatore. Escono dati solo se attivi tu IA, sync mail o accesso remoto.</p>
                         </div>
                         <div class="flex flex-col items-center text-center">
                             <i class="fas fa-eye-slash text-4xl text-red-500 mb-4"></i>
@@ -938,6 +938,47 @@
                             <p class="text-sm font-bold text-white mb-1">Accesso Remoto Sicuro</p>
                             <p class="text-xs text-slate-400">Se usi il Webserver fuori casa, <span class="text-indigo-400 font-bold">consigliamo una VPN</span>. Proteggi i tuoi dati da occhi indiscreti.</p>
                         </div>
+                    </div>
+
+                    <div class="mt-8 pt-6 border-t border-slate-800">
+                        <p class="text-sm font-bold text-white mb-3">Cosa esce, e solo se lo attivi tu</p>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-xs text-left text-slate-400" style="border-collapse:collapse;">
+                                <thead>
+                                    <tr class="text-slate-300" style="border-bottom:1px solid #1e293b;">
+                                        <th class="py-2 pr-3">Funzione</th>
+                                        <th class="py-2 pr-3">Cosa viene inviato</th>
+                                        <th class="py-2 pr-3">A chi</th>
+                                        <th class="py-2">Quando</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr style="border-bottom:1px solid #1e293b;"><td class="py-2 pr-3 text-white font-bold">IA con Gemini</td><td class="py-2 pr-3">Il testo, i dati o il documento che analizzi</td><td class="py-2 pr-3">Google Gemini, con la tua chiave API</td><td class="py-2">Solo quando usi la funzione</td></tr>
+                                    <tr style="border-bottom:1px solid #1e293b;"><td class="py-2 pr-3 text-white font-bold">Gemini in sync mail e OrbitaNotify</td><td class="py-2 pr-3">Il testo della mail o della notifica</td><td class="py-2 pr-3">Google Gemini</td><td class="py-2">Solo se lo spunti; spento, nessun testo va a Google</td></tr>
+                                    <tr style="border-bottom:1px solid #1e293b;"><td class="py-2 pr-3 text-white font-bold">Sync Gmail</td><td class="py-2 pr-3">Nulla di tuo: scarica fatture e allegati</td><td class="py-2 pr-3">Il tuo account Gmail</td><td class="py-2">Quando la attivi</td></tr>
+                                    <tr style="border-bottom:1px solid #1e293b;"><td class="py-2 pr-3 text-white font-bold">Invio estratti email</td><td class="py-2 pr-3">Report ed estratti conto</td><td class="py-2 pr-3">Gli indirizzi che indichi tu</td><td class="py-2">Con la frequenza che imposti</td></tr>
+                                    <tr style="border-bottom:1px solid #1e293b;"><td class="py-2 pr-3 text-white font-bold">Mercati e Portafoglio</td><td class="py-2 pr-3">Solo i ticker dei titoli</td><td class="py-2 pr-3">Yahoo Finance</td><td class="py-2">Quando aggiorni i prezzi</td></tr>
+                                    <tr style="border-bottom:1px solid #1e293b;"><td class="py-2 pr-3 text-white font-bold">Aggiornamenti</td><td class="py-2 pr-3">Nulla di tuo: controlla la versione e scarica app, moduli e librerie</td><td class="py-2 pr-3">GitHub e archivio pacchetti Python</td><td class="py-2">All'avvio o quando lo chiedi</td></tr>
+                                    <tr style="border-bottom:1px solid #1e293b;"><td class="py-2 pr-3 text-white font-bold">Webserver e accessi remoti</td><td class="py-2 pr-3">I dati che consulti da telefono o browser</td><td class="py-2 pr-3">I tuoi dispositivi, direttamente</td><td class="py-2">Solo se attivi il server</td></tr>
+                                    <tr><td class="py-2 pr-3 text-white font-bold">Registrazione licenza</td><td class="py-2 pr-3">Vedi sotto</td><td class="py-2 pr-3">Modulo gestito dallo sviluppatore</td><td class="py-2">Vedi sotto</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="text-xs text-slate-400 mt-3">Nessun account, nessuna pubblicità, nessuna libreria di analisi o di segnalazione dei crash. Niente API bancarie (PSD2): nessun accesso al tuo conto. I backup sono locali.</p>
+                    </div>
+
+                    <div class="mt-8 pt-6 border-t border-slate-800">
+                        <p class="text-sm font-bold text-white mb-2">🔑 Licenza e dati inviati</p>
+                        <p class="text-xs text-slate-400 mb-2">La licenza è gratuita e si allunga più usi l'app. OrbitaCasa registra l'installazione con un identificativo <strong class="text-white">anonimo</strong>, inviando una riga di testo a un modulo Google gestito dallo sviluppatore con:</p>
+                        <ul class="text-xs text-slate-400 mb-2" style="list-style:disc;padding-left:20px;">
+                            <li>un codice anonimo dell'installazione, generato a caso dall'app;</li>
+                            <li>la versione di OrbitaCasa;</li>
+                            <li>il livello e il contatore di utilizzo che servono per allungare la licenza;</li>
+                            <li>la tua email, solo se l'hai inserita tu per chiedere la chiave;</li>
+                            <li>il tipo di evento (richiesta, attivazione, rinnovo).</li>
+                        </ul>
+                        <!-- VERIFICA: allinea questo elenco ai campi realmente inviati da OrbitaCasa.pyw -->
+                        <p class="text-xs text-slate-400"><strong class="text-white">Non vengono mai inviati</strong> importi, categorie, descrizioni, conti, documenti, estratti né il contenuto di mail e notifiche. Serve solo per statistiche d'uso e per contattarti riguardo alla licenza.</p>
                     </div>
                 </div>
             </div>
@@ -1292,9 +1333,9 @@
                     <li><strong>Report ed email automatiche:</strong> l'app vi manda report ed estratti conto giornalieri, settimanali o mensili direttamente via email.</li>
                     <li><strong>Alert di budget:</strong> ti avvisa in tempo reale se sfori la soglia impostata su una categoria.</li>
                     <li><strong>Il "Chi l'ha visto?" delle scadenze:</strong> tiene traccia e avvisa per qualsiasi scadenza immaginabile (documenti, patenti, bollette, revisioni).</li>
-                    <li><strong>Architettura locale:</strong> i dati restano sul vostro PC, con tanto di webserver integrato e accesso biometrico da qualsiasi device. Zero Cloud di default.</li>
+                    <li><strong>Architettura locale:</strong> i dati restano sui vostri dispositivi (PC, server o NAS, telefono) e non passano mai da server dello sviluppatore, con tanto di webserver integrato e accesso biometrico da qualsiasi device. Zero Cloud di default.</li>
                     <li><strong>Il telefono al lavoro:</strong> le notifiche di banca e carte diventano spese da confermare, grazie all'app <a href="https://renato-4132.github.io/OrbitaCasa-Android/" target="_blank" rel="noopener" style="color:#4ade80;font-weight:700;">OrbitaCasa Mobile</a> e alle app Android OrbitaNotify e OrbitaWeb.</li>
-                    <li><strong>AI integrata:</strong> analizza le bollette, calcola i costi medi, prevede le spese future e fa un'analisi finanziaria completa (e, insieme a sync mail e accesso remoto, sono i soli casi in cui i dati escono dal PC, e solo se li attivate voi).</li>
+                    <li><strong>AI integrata:</strong> analizza le bollette, calcola i costi medi, prevede le spese future e fa un'analisi finanziaria completa (e, insieme a sync mail e accesso remoto, sono i soli casi in cui i dati escono dai vostri dispositivi, e solo se li attivate voi).</li>
                 </ul>
 
                 <h3>La grande svolta sulla licenza (e basta con le mazzette)</h3>
