@@ -33,13 +33,69 @@
 
 **OrbitaCasa** è un ecosistema progettato per chi vuole il controllo totale sulle proprie finanze senza rinunciare alla **Privacy**. Unisce la potenza di un software gestionale alla semplicità di un'app domestica.
 
-* 🛡️ **Zero Cloud di default**: i tuoi dati restano sul tuo PC. IA, sync mail e accessi remoti li fanno uscire solo se li attivi tu.
+* 🛡️ **Zero Cloud di default**: i tuoi dati contabili restano sui tuoi dispositivi (PC, server o NAS, telefono) e non passano mai da server dello sviluppatore. IA, sync mail e accessi remoti li fanno uscire solo se li attivi tu (vedi «Privacy e dati inviati»).
 * 💰 **Smart Saving**: algoritmi per il confronto prezzi e il risparmio.
 * 📱 **Mobile Ready**: [**OrbitaCasa Mobile**](https://renato-4132.github.io/OrbitaCasa-Android) (la versione Android, che funziona anche da sola), le app OrbitaWeb e OrbitaNotify, accesso da browser con biometria e QR per scaricare gli APK.
 * 📑 **Paperless**: archiviazione digitale di tutti i tuoi documenti PDF.
 * 🔓 **Niente canoni**: gratis, con una licenza "viva" che si allunga più la usi (vedi sotto).
   
 > **Nota tecnica sulla sync:** OrbitaCasa evita deliberatamente le API bancarie (PSD2) per proteggere la privacy dell'utente ed evitare i costi di sottoscrizione che renderebbero il progetto a pagamento. Crediamo in un software libero da canoni e da occhi indiscreti.
+
+**🔐 PRIVACY E DATI INVIATI**
+
+<details>
+<summary><b>Clicca per i dettagli</b></summary>
+
+I tuoi dati contabili **restano sui tuoi dispositivi** (PC, server o NAS, telefono): non passano mai da server dello sviluppatore. Nessun account da creare, nessuna pubblicità, nessuna libreria di analisi o di segnalazione dei crash. Escono solo le funzioni che attivi tu, elencate qui sotto.
+
+**Cosa esce, e solo se lo attivi tu**
+
+| Funzione | Cosa viene inviato | A chi | Quando |
+| --- | --- | --- | --- |
+| **IA con Gemini** (analisi finanziaria, «Chiedi al Database», analisi bollette e documenti, Analizzatore Semantico, scansione con Analisi AI) | Il testo, i dati o il documento che stai analizzando | Google Gemini, con **la tua chiave API** | Solo quando usi la funzione e hai inserito la chiave |
+| **Gemini nella sync mail e in OrbitaNotify** | Il testo della mail o della notifica da interpretare | Google Gemini | Solo se spunti «Gemini compila i campi vuoti» o il ripiego Gemini; se resta spento, nessun testo va a Google |
+| **Sync Gmail** | Nulla di tuo: l'app si collega alla tua casella per **scaricare** fatture e allegati | Il tuo account Gmail | Quando attivi la sincronizzazione |
+| **Invio estratti e notifiche email** | Report ed estratti conto | Gli indirizzi che indichi tu, tramite il tuo account di posta | Con la frequenza che imposti |
+| **Mercati e Portafoglio** | Solo i **ticker** dei titoli | Yahoo Finance | Quando aggiorni i prezzi |
+| **Aggiornamenti** | Nulla di tuo: l'app controlla la versione e scarica app, moduli e librerie | GitHub e archivio dei pacchetti Python | All'avvio o quando lo chiedi |
+| **Webserver e accessi remoti** | I dati che consulti dal telefono o dal browser | I tuoi dispositivi, direttamente | Solo se attivi il server |
+| **Registrazione della licenza** | Vedi «Licenza e dati inviati» qui sotto | Il modulo gestito dallo sviluppatore | Vedi sotto |
+
+- La **chiave API di Gemini** resta sul tuo computer.
+- Le notifiche arrivate con **OrbitaNotify** passano da un collegamento protetto da **token**, con blocco dell'IP dopo 10 tentativi falliti. Ogni app ha la sua regola e può avere una parola chiave personale.
+- OrbitaCasa **non usa le API bancarie (PSD2)**: nessun accesso al tuo conto, nessun intermediario.
+- I **backup** sono locali, sul tuo PC.
+- Con **Docker** il server resta tuo: dati sul tuo NAS o server, niente cloud.
+
+</details>
+
+**🔑 LICENZA E DATI INVIATI**
+
+<details>
+<summary><b>Clicca per i dettagli</b></summary>
+
+La licenza è gratuita e si allunga più usi l'app. Per farla funzionare, e per poterti ricontattare se mi scrivi, OrbitaCasa registra l'installazione con un identificativo **anonimo**.
+
+**Cosa viene inviato**
+
+Una riga di testo, a un modulo Google gestito dallo sviluppatore, con:
+
+- un **codice anonimo** dell'installazione, generato a caso dall'app;
+- la **versione di OrbitaCasa**;
+- il **livello e il contatore di utilizzo** che servono per allungare la licenza;
+- la tua **email**, solo se l'hai inserita tu per chiedere la chiave;
+- il **tipo di evento** (richiesta di licenza, attivazione, rinnovo).
+<!-- VERIFICA: controlla nel codice di OrbitaCasa.pyw i campi realmente inviati (es. sistema operativo, versione Python, nome profilo) e allinea questo elenco -->
+
+**Cosa non viene mai inviato**
+
+Importi, categorie, descrizioni, conti, documenti, estratti e il contenuto di mail e notifiche non fanno parte di questi dati. Non conservo né nomi né dati personali: l'unico riferimento è l'ID dell'installazione.
+
+**A cosa serve**
+
+Solo per statistiche d'uso, per seguire le richieste di ciascuno e per contattarti riguardo alla licenza.
+
+</details>
 
 **🏅 LICENZA VIVA — GRATIS, A PUNTI**
 
@@ -326,7 +382,7 @@ Serve a gestire:
 - **Report ed email automatiche:** l'app vi manda report ed estratti conto giornalieri, settimanali o mensili direttamente via email.
 - **Alert di budget:** ti avvisa in tempo reale se sfori la soglia impostata su una categoria.
 - **Il "Chi l'ha visto?" delle scadenze:** tiene traccia e avvisa per qualsiasi scadenza immaginabile (documenti, patenti, bollette, revisioni).
-- **Architettura locale:** i dati restano sul vostro PC, con tanto di webserver integrato e accesso biometrico da qualsiasi device.
+- **Architettura locale:** i dati restano sui vostri dispositivi, con tanto di webserver integrato e accesso biometrico da qualsiasi device.
 - **Il telefono al lavoro:** le notifiche di banca e carte diventano spese da confermare, grazie all'app [OrbitaCasa Mobile](https://renato-4132.github.io/OrbitaCasa-Android/android.html) e alle app Android OrbitaNotify e OrbitaWeb.
 - **AI integrata:** analizza le bollette, calcola i costi medi, prevede le spese future e fa un'analisi finanziaria completa (e questi sono gli unici dati che escono, e solo se volete).
 
