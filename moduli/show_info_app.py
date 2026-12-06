@@ -2,9 +2,11 @@
 # -*- coding: utf-8 -*-
 
 import os
+import re
 import threading
 import webbrowser
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk, filedialog
 
 import __main__ as _app
@@ -479,6 +481,31 @@ def show_info_app(self):
             "• ⚙️ Configura — Impostazioni complete dell'applicazione (F4)\n"
             "• 🔌 Esci — Salva ed esce dal programma (Ctrl+Q)\n"
     )
+    testo_privacy = (
+            f"🔐 {NAME} - Privacy e dati inviati\n\n"
+            "🛡️ I TUOI DATI\n"
+            "• I dati contabili restano sui tuoi dispositivi (PC, server o NAS, telefono) e non passano mai da server dello sviluppatore.\n"
+            "• Nessun account da creare, nessuna pubblicità, nessuna libreria di analisi o di segnalazione dei crash.\n"
+            "• Oltre al controllo degli aggiornamenti e alla registrazione della licenza, che partono da soli (vedi sotto), escono dati solo dalle funzioni che attivi tu, elencate qui sotto.\n"
+            "• OrbitaCasa non usa le API bancarie (PSD2): nessun accesso al tuo conto, nessun intermediario.\n"
+            "• I backup sono locali, sul tuo PC. Con Docker il server resta tuo: dati sul tuo NAS o server, niente cloud.\n"
+            "\n 📤 COSA ESCE\n"
+            "• IA con Gemini (analisi finanziaria, Chiedi al Database, analisi bollette e documenti, Analizzatore Semantico, scansione con Analisi AI): il testo, i dati o il documento che analizzi vanno a Google Gemini, con la tua chiave API, solo quando usi la funzione. La chiave resta sul tuo computer.\n"
+            "• Gemini nella sync mail e in OrbitaNotify: il testo della mail o della notifica va a Google solo se spunti \"Gemini compila i campi vuoti\" o il ripiego Gemini. Se resta spento, nessun testo va a Google.\n"
+            "• Sync Gmail: non invia nulla di tuo, si collega alla tua casella per scaricare fatture e allegati.\n"
+            "• Invio estratti e notifiche email: report ed estratti conto vanno agli indirizzi che indichi tu, con la frequenza che imposti.\n"
+            "• Mercati e Portafoglio: solo i ticker dei titoli vanno a Yahoo Finance, quando aggiorni i prezzi.\n"
+            "• Aggiornamenti: all'avvio o quando lo chiedi controllano la versione e scaricano app, moduli e librerie da GitHub e dall'archivio dei pacchetti Python. Non inviano i tuoi dati contabili, ma dopo un aggiornamento parte la riga di registrazione (ID anonimo dell'installazione, versione, sistema operativo, contatore di utilizzo) descritta in \"Licenza e dati inviati\".\n"
+            "• Webserver e accessi remoti: i dati che consulti da telefono o browser viaggiano tra i tuoi dispositivi. Fuori casa si consiglia una VPN. Le notifiche di OrbitaNotify passano da un collegamento protetto da token, con blocco dell'IP dopo 10 tentativi falliti.\n"
+            "\n 🔑 LICENZA E DATI INVIATI\n"
+            "• La licenza è gratuita e si allunga più usi l'app. OrbitaCasa registra l'installazione con un identificativo anonimo, che non contiene il tuo nome.\n"
+            "• Viene inviata una riga di testo a un modulo Google gestito dallo sviluppatore, con: un ID dell'installazione (hash dell'identificativo del sistema) e una chiave pubblica generata dall'app; la versione di OrbitaCasa e il tipo di evento (nuova installazione, aggiornamento, richiesta di licenza, attivazione); il sistema operativo e la sua versione; un contatore di utilizzo e, nella richiesta di licenza, i giorni di utilizzo; la risposta a \"Dove hai sentito parlare di questa app?\" (solo alla prima installazione e solo se rispondi); la tua email, solo se l'hai inserita tu per chiedere la chiave.\n"
+            "• Quando: alla prima installazione, dopo ogni aggiornamento dell'app o dei moduli, quando chiedi la licenza e quando inserisci la chiave di attivazione.\n"
+            "• Non vengono mai inviati importi, categorie, descrizioni, conti, documenti, estratti né il contenuto di mail e notifiche.\n"
+            "• Serve solo per statistiche d'uso e per contattarti riguardo alla licenza.\n"
+            "\n 📜 LICENZA DEL CODICE\n"
+            "• Business Source License 1.1: codice consultabile e a uso gratuito, con 10 giorni di prova e poi licenza gratuita. Non sono consentiti redistribuzione, vendita, aggiramento del sistema di licenza e uso commerciale competitivo senza autorizzazione scritta. Dal 15/05/2029 il codice passa a GPL v3. Dettagli nel file LICENSE del repository.\n"
+    )
     resources_dir = os.path.join(_app.DB_DIR, "resources")
     logo_path = os.path.join(resources_dir, "info_image.png")
     info_win = tk.Toplevel(self, bg=self.COLOR_TOPLEVEL)
@@ -495,7 +522,7 @@ def show_info_app(self):
                           cursor="hand2", padx=15, pady=6, font=("Arial", 9, "bold"))
     btn_stampa.image = img_stampa
     btn_stampa.pack(side=tk.LEFT)
-    btn_stampa.bind("<Button-1>", lambda e: self._stampa_lista_diretta(testo_filtri + "\n" + testo_icone + "\n" + testo_menu, self.show_custom_warning))
+    btn_stampa.bind("<Button-1>", lambda e: self._stampa_lista_diretta(testo_filtri + "\n" + testo_icone + "\n" + testo_menu + "\n" + testo_privacy, self.show_custom_warning))
     img_chiudi = self.icone_gui.get("chiudi")
     btn_chiudi = tk.Label(bottom_frame, compound="left", image=img_chiudi, text=" Chiudi (ESC)",
                           background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR,
@@ -515,6 +542,7 @@ def show_info_app(self):
     _add_tab(tab_info, "info", "Info App")
     main_frame = tk.Frame(tab_info, bg=self.COLOR_TOPLEVEL)
     main_frame.pack(expand=True, fill="both", padx=20, pady=10)
+    _logo_ref = {}
     if os.path.exists(logo_path):
         try:
             from PIL import Image, ImageTk
@@ -523,40 +551,103 @@ def show_info_app(self):
             lbl_logo = tk.Label(main_frame, image=img_logo, bg=self.COLOR_TOPLEVEL)
             lbl_logo.image = img_logo
             lbl_logo.pack(pady=2)
+            _logo_ref["pil"] = pil_logo
+            _logo_ref["lbl"] = lbl_logo
         except Exception:
             tk.Label(main_frame, text="🏠", font=("Arial", 30), bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR).pack()
     tk.Label(main_frame, text=f"{NAME}", font=("Arial", 16, "bold"), bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR).pack()
     tk.Label(main_frame, text=f"Versione {VERSION} © 2026 Renato-4132 — Tutti i diritti riservati", font=("Arial", 9), bg=self.COLOR_TOPLEVEL, fg="gray").pack()
-    links_frame = tk.Frame(main_frame, bg=self.COLOR_TOPLEVEL)
-    links_frame.pack(pady=5)
-    for ico_key, txt, cmd in [("email", " Email", apri_email), ("github", " GitHub", apri_github), ("studio", " Manuale Online", apri_manuale), ("studio", " Manuale Risparmio", apri_manuale_risparmio), ("docker", " Docker", apri_docker), ("finanza", " Finanza Cafona", apri_finanza_cafona), ("mobile", " OrbitaCasa Android", apri_app_orbitacasa), ("mobile", " App Notify", apri_app_android), ("mobile", " App Web", apri_app_web), ("python", " Python", apri_link_python)]:
-        img = self.icone_gui.get(ico_key)
-        _evid = cmd is apri_app_orbitacasa
-        lbl = tk.Label(links_frame, text=txt if img else "🌐" + txt, image=img, compound="left",
-                       fg="#e67e22" if _evid else "#3498db", bg=self.COLOR_TOPLEVEL, cursor="hand2",
-                       font=("Arial", 9, "bold") if _evid else ("Arial", 9))
-        lbl.image = img
-        lbl.pack(side=tk.LEFT, padx=7)
-        lbl.bind("<Button-1>", cmd)
-    def _crea_tab_scrollabile(parent_tab, testo):
+    tk.Label(main_frame, text="I tuoi dati restano sui tuoi dispositivi. Dettagli nella scheda Privacy.", font=("Arial", 9), bg=self.COLOR_TOPLEVEL, fg="gray").pack()
+    _links = [("email", " Email", apri_email), ("github", " GitHub", apri_github), ("studio", " Manuale Online", apri_manuale), ("studio", " Manuale Risparmio", apri_manuale_risparmio), ("docker", " Docker", apri_docker), ("finanza", " Finanza Cafona", apri_finanza_cafona), ("mobile", " OrbitaCasa Android", apri_app_orbitacasa), ("mobile", " App Notify", apri_app_android), ("mobile", " App Web", apri_app_web), ("python", " Python", apri_link_python)]
+    for _riga in (_links[:5], _links[5:]):
+        links_frame = tk.Frame(main_frame, bg=self.COLOR_TOPLEVEL)
+        links_frame.pack(pady=2)
+        for ico_key, txt, cmd in _riga:
+            img = self.icone_gui.get(ico_key)
+            _evid = cmd is apri_app_orbitacasa
+            lbl = tk.Label(links_frame, text=txt if img else "🌐" + txt, image=img, compound="left",
+                           fg="#e67e22" if _evid else "#3498db", bg=self.COLOR_TOPLEVEL, cursor="hand2",
+                           font=("Arial", 9, "bold") if _evid else ("Arial", 9))
+            lbl.image = img
+            lbl.pack(side=tk.LEFT, padx=7)
+            lbl.bind("<Button-1>", cmd)
+    def _crea_tab_scrollabile(parent_tab, testo, adatta=False):
         container = tk.Frame(parent_tab, bg=self.COLOR_WHITE, highlightbackground=self.COLOR_TOPLEVEL, highlightthickness=4, bd=0)
         container.pack(fill="both", expand=True, padx=15, pady=2)
-        canvas = tk.Canvas(container, bg=self.COLOR_WHITE, highlightthickness=0, bd=0)
-        scroll = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
-        frm_testo = tk.Frame(canvas, bg=self.COLOR_WHITE)
-        frm_testo.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=frm_testo, anchor="nw")
-        canvas.configure(yscrollcommand=scroll.set)
+        font_testo = tkfont.Font(family="Arial", size=10)
+        scroll = ttk.Scrollbar(container, orient="vertical")
+        txt = tk.Text(container, wrap="word", font=font_testo, bg=self.COLOR_WHITE, fg=self.COLOR_BLACK,
+                      bd=0, highlightthickness=0, padx=15, pady=5, cursor="arrow",
+                      spacing1=0, spacing3=0, width=1, height=1,
+                      yscrollcommand=scroll.set)
+        scroll.config(command=txt.yview)
         scroll.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        lbl_testo = tk.Label(frm_testo, text=testo, font=("Arial", 10),
-                 bg=self.COLOR_WHITE, fg=self.COLOR_BLACK, justify=tk.LEFT, anchor='nw',
-                 wraplength=890)
-        lbl_testo.pack(fill='both', expand=True, padx=15, pady=5)
-        for widget in (canvas, frm_testo, lbl_testo):
-            widget.bind("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
-            widget.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
-            widget.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
+        txt.pack(side="left", fill="both", expand=True)
+        def _riempi():
+            txt.config(state="normal")
+            txt.delete("1.0", "end")
+            for _t in txt.tag_names():
+                if _t.startswith("ind_"):
+                    txt.tag_delete(_t)
+            _tag_creati = set()
+            for riga in testo.split("\n"):
+                m = re.match(r"^(\s*[\u2022*]\s+)", riga)
+                if m:
+                    _rientro = font_testo.measure(m.group(1))
+                    _primo = font_testo.measure(re.match(r"^\s*", riga).group(0))
+                else:
+                    _m_sp = re.match(r"^(\s+)", riga)
+                    _rientro = _primo = font_testo.measure(_m_sp.group(1)) if _m_sp else 0
+                nome_tag = f"ind_{_primo}_{_rientro}"
+                if nome_tag not in _tag_creati:
+                    txt.tag_configure(nome_tag, lmargin1=_primo, lmargin2=_rientro)
+                    _tag_creati.add(nome_tag)
+                txt.insert("end", riga + "\n", nome_tag)
+            txt.config(state="disabled")
+        _riempi()
+        txt.bind("<Button-1>", lambda e: txt.focus_set())
+        if adatta:
+            _fatto = [False]
+            def _adatta_ora():
+                if _fatto[0]:
+                    return True
+                txt.update_idletasks()
+                if txt.winfo_height() < 100:
+                    return False
+                for _ in range(8):
+                    txt.update_idletasks()
+                    dim = font_testo.cget("size")
+                    if txt.yview()[1] < 0.9999 and dim > 8:
+                        font_testo.configure(size=dim - 1)
+                        _riempi()
+                    else:
+                        break
+                if txt.yview()[1] >= 0.9999:
+                    scroll.pack_forget()
+                _fatto[0] = True
+                return True
+            def _adatta_alla_mappa(event=None):
+                if _fatto[0]:
+                    return
+                _fatto[0] = True
+                txt.configure(fg=txt.cget("bg"))
+                def _passo():
+                    if not txt.winfo_exists():
+                        return
+                    txt.update_idletasks()
+                    dim = font_testo.cget("size")
+                    if txt.yview()[1] < 0.9999 and dim > 8:
+                        font_testo.configure(size=dim - 1)
+                        _riempi()
+                        txt.after(30, _passo)
+                    else:
+                        if txt.yview()[1] >= 0.9999:
+                            scroll.pack_forget()
+                        txt.configure(fg=self.COLOR_BLACK)
+                txt.after(60, _passo)
+            txt.bind("<Map>", _adatta_alla_mappa)
+            return _adatta_ora
+        return None
     tab_filtri = ttk.Frame(notebook)
     _add_tab(tab_filtri, "filtri", "Filtri e Tabelle")
     _crea_tab_scrollabile(tab_filtri, testo_filtri)
@@ -566,11 +657,35 @@ def show_info_app(self):
     tab_menu = ttk.Frame(notebook)
     _add_tab(tab_menu, "home", "Menu Laterale")
     _crea_tab_scrollabile(tab_menu, testo_menu)
+    tab_privacy = ttk.Frame(notebook)
+    _add_tab(tab_privacy, "info", "Privacy")
+    _fit_privacy = _crea_tab_scrollabile(tab_privacy, testo_privacy, adatta=True)
     info_win.update_idletasks()
     w, h = info_win.winfo_reqwidth(), info_win.winfo_reqheight()
+    if h > 660 and _logo_ref:
+        try:
+            from PIL import Image, ImageTk
+            _pil = _logo_ref["pil"]
+            _nuova_h = max(150, _pil.height - (h - 660) - 4)
+            _nuova_w = max(1, int(_pil.width * _nuova_h / _pil.height))
+            _img_rid = ImageTk.PhotoImage(_pil.resize((_nuova_w, _nuova_h), Image.LANCZOS))
+            _logo_ref["lbl"].configure(image=_img_rid)
+            _logo_ref["lbl"].image = _img_rid
+            info_win.update_idletasks()
+        except Exception:
+            pass
     x = self.winfo_rootx() + (self.winfo_width() // 2) - (w // 2)
     y = self.winfo_rooty() + (self.winfo_height() // 2) - (h // 2)
     info_win.geometry(f"1000x660+{x}+{y}")
+    try:
+        notebook.select(tab_privacy)
+        info_win.update_idletasks()
+        if _fit_privacy:
+            _fit_privacy()
+        notebook.select(tab_info)
+        info_win.update_idletasks()
+    except Exception:
+        pass
     info_win.deiconify()
     info_win.grab_set()
     info_win.bind("<Escape>", lambda e: info_win.destroy())
