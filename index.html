@@ -969,15 +969,16 @@
 
                     <div class="mt-8 pt-6 border-t border-slate-800">
                         <p class="text-sm font-bold text-white mb-2">🔑 Licenza e dati inviati</p>
-                        <p class="text-xs text-slate-400 mb-2">La licenza è gratuita e si allunga più usi l'app. OrbitaCasa registra l'installazione con un identificativo <strong class="text-white">anonimo</strong>, inviando una riga di testo a un modulo Google gestito dallo sviluppatore con:</p>
+                        <p class="text-xs text-slate-400 mb-2">La licenza è gratuita e si allunga più usi l'app. OrbitaCasa registra l'installazione con un identificativo <strong class="text-white">anonimo</strong> (senza il tuo nome), inviando una riga di testo a un modulo Google gestito dallo sviluppatore con:</p>
                         <ul class="text-xs text-slate-400 mb-2" style="list-style:disc;padding-left:20px;">
-                            <li>un codice anonimo dell'installazione, generato a caso dall'app;</li>
-                            <li>la versione di OrbitaCasa;</li>
-                            <li>il livello e il contatore di utilizzo che servono per allungare la licenza;</li>
-                            <li>la tua email, solo se l'hai inserita tu per chiedere la chiave;</li>
-                            <li>il tipo di evento (richiesta, attivazione, rinnovo).</li>
+                            <li>un ID dell'installazione, calcolato con un hash dall'identificativo del sistema, più una chiave pubblica generata dall'app;</li>
+                            <li>la versione di OrbitaCasa e il tipo di evento (nuova installazione, aggiornamento, richiesta di licenza, attivazione);</li>
+                            <li>il sistema operativo e la sua versione;</li>
+                            <li>un contatore di utilizzo e, nella richiesta di licenza, i giorni di utilizzo;</li>
+                            <li>la risposta a «Dove hai sentito parlare di questa app?», solo alla prima installazione e solo se rispondi;</li>
+                            <li>la tua email, solo se l'hai inserita tu per chiedere la chiave.</li>
                         </ul>
-                        <!-- VERIFICA: allinea questo elenco ai campi realmente inviati da OrbitaCasa.pyw -->
+                        <p class="text-xs text-slate-400 mb-2">Succede alla prima installazione, dopo ogni aggiornamento, quando chiedi la licenza e quando inserisci la chiave.</p>
                         <p class="text-xs text-slate-400"><strong class="text-white">Non vengono mai inviati</strong> importi, categorie, descrizioni, conti, documenti, estratti né il contenuto di mail e notifiche. Serve solo per statistiche d'uso e per contattarti riguardo alla licenza.</p>
                     </div>
                 </div>

@@ -74,22 +74,26 @@ I tuoi dati contabili **restano sui tuoi dispositivi** (PC, server o NAS, telefo
 <details>
 <summary><b>Clicca per i dettagli</b></summary>
 
-La licenza è gratuita e si allunga più usi l'app. Per farla funzionare, e per poterti ricontattare se mi scrivi, OrbitaCasa registra l'installazione con un identificativo **anonimo**.
+La licenza è gratuita e si allunga più usi l'app. Per farla funzionare, e per poterti ricontattare se mi scrivi, OrbitaCasa registra l'installazione con un identificativo **anonimo**, che non contiene il tuo nome.
 
 **Cosa viene inviato**
 
 Una riga di testo, a un modulo Google gestito dallo sviluppatore, con:
 
-- un **codice anonimo** dell'installazione, generato a caso dall'app;
-- la **versione di OrbitaCasa**;
-- il **livello e il contatore di utilizzo** che servono per allungare la licenza;
-- la tua **email**, solo se l'hai inserita tu per chiedere la chiave;
-- il **tipo di evento** (richiesta di licenza, attivazione, rinnovo).
-<!-- VERIFICA: controlla nel codice di OrbitaCasa.pyw i campi realmente inviati (es. sistema operativo, versione Python, nome profilo) e allinea questo elenco -->
+- un **ID dell'installazione**, calcolato dall'app con un hash a partire dall'identificativo del sistema, più una chiave pubblica generata dall'app;
+- la **versione di OrbitaCasa** e il **tipo di evento** (nuova installazione, aggiornamento, richiesta di licenza, attivazione);
+- il **sistema operativo** e la sua versione (per esempio «Windows 11»);
+- un **contatore di utilizzo** e, nella richiesta di licenza, i **giorni di utilizzo**;
+- la risposta alla domanda «Dove hai sentito parlare di questa app?», solo alla prima installazione e solo se rispondi;
+- la tua **email**, solo se l'hai inserita tu per chiedere la chiave.
 
 **Cosa non viene mai inviato**
 
-Importi, categorie, descrizioni, conti, documenti, estratti e il contenuto di mail e notifiche non fanno parte di questi dati. Non conservo né nomi né dati personali: l'unico riferimento è l'ID dell'installazione.
+Importi, categorie, descrizioni, conti, documenti, estratti e il contenuto di mail e notifiche non fanno parte di questi dati. Non conservo nomi né altri dati personali, a parte l'email se me la dai tu: il riferimento è l'ID dell'installazione.
+
+**Quando**
+
+Alla prima installazione, dopo ogni aggiornamento dell'app o dei moduli, quando chiedi la licenza e quando inserisci la chiave di attivazione.
 
 **A cosa serve**
 
@@ -244,7 +248,7 @@ Per ogni regola per mittente, la casella "Gemini compila i campi vuoti": sceglie
 58. **Home e Calendario web** — Pagina iniziale a tessere e calendario cliccabile con i movimenti del giorno
 59. **Webserver Remoto** — Consulta i dati da smartphone anche in remoto, con agenda, chat IA, pagina Mutui e Prestiti, accesso biometrico e "Verifica connessione"
 60. **Movimenti da Web** — Inserimento, modifica e ricerca avanzata con tag, orario e metodo di pagamento
-61. **Chiedi all'IA da Browser** — La chat sui tuoi dati anche dal telefono, con i dati che restano sul tuo PC
+61. **Chiedi all'IA da Browser** — La chat sui tuoi dati anche dal telefono, con i dati che restano sul tuo PC o server
 62. **StockBox da Telefono** — Carica e scarica articoli con il barcode e ricava la Lista spesa dalle scorte
 63. **Docker & Accesso via Browser** — OrbitaCasa su server o NAS, usato da qualsiasi PC o tablet
 64. **QR di Download App** — Gli APK delle app Android sempre all'ultima release, da scansionare
