@@ -109,6 +109,16 @@ def _scarica(tk_app, ids):
     return out
 
 
+def _scarica_e_registra(tk_app, ids):
+    voci = _scarica(tk_app, ids)
+    inviati = {x["entry"].get("id_spesa") for x in voci}
+    for d, lista in sorted(tk_app.spese.items()):
+        for v in lista:
+            if getattr(v, "id_spesa", None) in inviati:
+                _log_sync("INVIO", d, v)
+    return voci
+
+
 def _valida(e):
     if not isinstance(e, dict):
         return "voce non valida"
@@ -318,7 +328,7 @@ def registra(flask_app, tk_app, richiede_login):
             return _json({"ok": False, "errore": "elenco id non valido"}, 400)
         ids = [str(i) for i in ids]
         try:
-            voci = _su_tk(tk_app, lambda: _scarica(tk_app, ids))
+            voci = _su_tk(tk_app, lambda: _scarica_e_registra(tk_app, ids))
         except Exception as e:
             return _json({"ok": False, "errore": str(e)}, 503)
         return _json({"ok": True, "voci": voci})

@@ -27,7 +27,7 @@ def mostra_log_importazioni(self):
     width, height = 1366, 630
     popup.minsize(width, height)
     popup.columnconfigure(0, weight=1)
-    popup.rowconfigure(1, weight=1)
+    popup.rowconfigure(2, weight=1)
     def centra():
         x = self.winfo_rootx() + (self.winfo_width() // 2) - (width // 2)
         y = self.winfo_rooty() + (self.winfo_height() // 2) - (height // 2)
@@ -44,6 +44,13 @@ def mostra_log_importazioni(self):
         text="Log Importazioni",
         font=("Arial", 11, "bold")
     ).pack(side="left")
+
+    tk.Label(header_frame, image=self.icone_gui.get("search"), text=" Ricerca:", compound="left",
+             bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
+             font=("Arial", 9, "bold")).pack(side="left", padx=(15, 0))
+    var_cerca = tk.StringVar()
+    campo_cerca = ttk.Entry(header_frame, textvariable=var_cerca, width=24)
+    campo_cerca.pack(side="left", padx=8)
 
     var_sel_tutto = tk.BooleanVar()
     def _toggle_sel_tutto():
@@ -63,19 +70,19 @@ def mostra_log_importazioni(self):
 
     img_mouse = self.icone_gui.get("mouse")
     ttk.Label(
-        header_frame,
+        popup,
         text="  Doppio clic → Vai alla spesa sulla Dashboard  |  Clic destro → popola campi inserimento  |  Ctrl/Maiusc+clic → selezione multipla, Canc → elimina selezionate ",
         image=img_mouse,
         compound="right",
         foreground="gray",
         font=("Arial", 8, "italic")
-    ).pack(side="left", padx=(10, 0))
+    ).grid(row=4, column=0, sticky="w", padx=15, pady=(0, 6))
     colonne = ["Timestamp", "Tipo", "Data Mov.", "Descrizione", "Importo", "Direzione", "Categoria", "Conto", "ID", "Metodo", "Tag"]
     larghezze = [130, 90, 80, 420, 90, 80, 150, 120, 0, 110, 130]
     frame_tree = ttk.Frame(popup)
     frame_tree.columnconfigure(0, weight=1)
     frame_tree.rowconfigure(1, weight=1)
-    frame_tree.grid(row=1, column=0, sticky="nsew", padx=10, pady=5)
+    frame_tree.grid(row=2, column=0, sticky="nsew", padx=10, pady=5)
     ttk.Separator(frame_tree, orient="horizontal").grid(row=0, column=0, columnspan=2, sticky="ew")
     tree = ttk.Treeview(frame_tree, columns=colonne, show="headings",
                         displaycolumns=[c for c in colonne if c != "ID"], selectmode="extended")
@@ -83,10 +90,162 @@ def mostra_log_importazioni(self):
     tree.configure(yscrollcommand=sb.set)
     tree.grid(row=1, column=0, sticky="nsew")
     sb.grid(row=1, column=1, sticky="ns")
+    def _parse_data_flessibile(data_str):
+        if not data_str:
+            return None
+        data_str = str(data_str).strip()
+        for fmt in ("%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(data_str, fmt).date()
+            except ValueError:
+                pass
+        return None
+    bg_f = self.COLOR_TOPLEVEL
+    chiavi_combo = {"tipo": 1, "direzione": 5, "categoria": 6, "conto": 7, "metodo": 9}
+    chiavi_testo = ("tag", "testo", "imp_da", "imp_a", "da", "a")
+    f = {k: tk.StringVar() for k in (*chiavi_combo, "anno", "mese", *chiavi_testo)}
+    var_campo_data = tk.StringVar(value="Movimento")
+    stato_f = {"aperta": False, "sosp": False, "job": None}
+    MESI = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno",
+            "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"]
+    box = tk.Frame(popup, bg=bg_f)
+    box.grid(row=1, column=0, sticky="ew", padx=10)
+    head = tk.Frame(box, bg=bg_f)
+    head.pack(fill="x")
+    lbl_freccia = tk.Label(head, text="▸", bg=bg_f, fg="#DC3545", cursor="hand2", font=("Arial", 11, "bold"), width=2)
+    lbl_freccia.pack(side="left")
+    lbl_head = tk.Label(head, bg=bg_f, fg=self.TEXT_COLOR, cursor="hand2", font=("Arial", 9, "bold"), anchor="w")
+    lbl_head.pack(side="left")
+    lbl_azzera_f = tk.Label(head, text="✖ Azzera filtri", bg=bg_f, fg="#DC3545", cursor="hand2", font=("Arial", 9))
+    lbl_azzera_f.pack(side="right", padx=(10, 4))
+    lbl_conta = tk.Label(head, bg=bg_f, fg=self.TEXT_COLOR, font=("Arial", 9))
+    lbl_conta.pack(side="right")
+    body = tk.Frame(box, bg=bg_f)
+    def _riga_f():
+        r = tk.Frame(body, bg=bg_f)
+        r.pack(fill="x", pady=2)
+        return r
+    def _etichetta_f(r, testo, pad=(10, 4)):
+        tk.Label(r, text=testo, bg=bg_f, fg=self.TEXT_COLOR).pack(side="left", padx=pad)
+    def _combo_f(r, var, valori, w):
+        cb = ttk.Combobox(r, values=valori, textvariable=var, style="Border.TCombobox",
+                          state="readonly", width=w)
+        cb.pack(side="left")
+        return cb
+    r1, r2, r3 = _riga_f(), _riga_f(), _riga_f()
+    combo = {}
+    for chiave, etich, w in (("tipo", "Tipo:", 10), ("direzione", "Direzione:", 9),
+                             ("categoria", "Categoria:", 20), ("conto", "Conto:", 16),
+                             ("metodo", "Metodo Pag.:", 18)):
+        _etichetta_f(r1, etich)
+        combo[chiave] = _combo_f(r1, f[chiave], [""], w)
+    _etichetta_f(r3, "Anno:")
+    cb_anno = _combo_f(r3, f["anno"], [""], 7)
+    _etichetta_f(r3, "Mese:")
+    _combo_f(r3, f["mese"], [""] + MESI, 11)
+    _etichetta_f(r2, "Hashtag:")
+    ttk.Entry(r2, textvariable=f["tag"], width=14).pack(side="left")
+    _etichetta_f(r2, "Descrizione contiene:")
+    ttk.Entry(r2, textvariable=f["testo"], width=20).pack(side="left")
+    _etichetta_f(r2, "Importo da:")
+    ttk.Entry(r2, textvariable=f["imp_da"], width=9).pack(side="left")
+    _etichetta_f(r2, "a:", (6, 4))
+    ttk.Entry(r2, textvariable=f["imp_a"], width=9).pack(side="left")
+    _etichetta_f(r3, "Data:")
+    _combo_f(r3, var_campo_data, ["Movimento", "Registrazione"], 13)
+    def _campo_data(etich, chiave):
+        _etichetta_f(r3, etich, (8, 4))
+        e = ttk.Entry(r3, textvariable=f[chiave], width=11)
+        e.pack(side="left")
+        def apri(_e=None):
+            self.mostra_calendario_popup(e, f[chiave])
+            try:
+                pc = getattr(self, "popup_calendario", None)
+                if pc is not None and pc.winfo_exists():
+                    pc.attributes("-topmost", True)
+                    pc.lift()
+            except tk.TclError:
+                pass
+        img = self.icone_gui.get("calendario")
+        b = tk.Label(r3, image=img, bg=bg_f, cursor="hand2", padx=2)
+        if img is None:
+            b.config(text="📅")
+        b.pack(side="left", padx=(2, 0))
+        b.bind("<Button-1>", apri)
+    _campo_data("Dal:", "da")
+    _campo_data("Al:", "a")
+
+    def _num(s):
+        s = str(s or "").replace("€", "").strip()
+        if not s:
+            return None
+        if "," in s:
+            s = s.replace(".", "").replace(",", ".")
+        try:
+            return abs(float(s))
+        except ValueError:
+            return None
+
+    def _passa(p):
+        cerca = var_cerca.get().strip().lower()
+        if cerca and not any(cerca in x.lower() for i, x in enumerate(p[:len(colonne)]) if colonne[i] != "ID"):
+            return False
+        for chiave, i in chiavi_combo.items():
+            if f[chiave].get() and p[i] != f[chiave].get():
+                return False
+        tag = [t.lstrip("#").lower() for t in re.split(r"[\s,;]+", f["tag"].get()) if t.lstrip("#")]
+        if any(t not in p[10].lower() for t in tag):
+            return False
+        if f["testo"].get().strip().lower() not in p[3].lower():
+            return False
+        imp_da, imp_a = _num(f["imp_da"].get()), _num(f["imp_a"].get())
+        if imp_da is not None or imp_a is not None:
+            imp = _num(p[4])
+            if imp is None or (imp_da is not None and imp < imp_da) or (imp_a is not None and imp > imp_a):
+                return False
+        da, a = _parse_data_flessibile(f["da"].get()), _parse_data_flessibile(f["a"].get())
+        anno, mese = f["anno"].get(), f["mese"].get()
+        if da or a or anno or mese:
+            testo = p[2] if var_campo_data.get() == "Movimento" else p[0].split(" ")[0]
+            d = _parse_data_flessibile(testo)
+            if d is None or (da and d < da) or (a and d > a):
+                return False
+            if (anno and str(d.year) != anno) or (mese and MESI[d.month - 1] != mese):
+                return False
+        return True
+
+    def _filtri_attivi():
+        nomi = {"tipo": "Tipo ", "direzione": "", "categoria": "Categoria ", "conto": "Conto ",
+                "metodo": "Metodo ", "anno": "Anno ", "mese": "", "tag": "Hashtag ",
+                "testo": "Descrizione ", "imp_da": "Importo da ", "imp_a": "Importo a ",
+                "da": "Dal ", "a": "Al "}
+        return [nomi[k] + v.get().strip() for k, v in f.items() if v.get().strip()]
+
+    def aggiorna_testata():
+        attivi = _filtri_attivi()
+        testo = ("filtri attivi: " + ", ".join(attivi)) if attivi else "nessun filtro attivo"
+        lbl_freccia.config(text="▾" if stato_f["aperta"] else "▸")
+        lbl_head.config(text=f"Filtri avanzati  ({testo[:110]})",
+                        fg=getattr(self, "COLOR_HIGHLIGHT", self.TEXT_COLOR) if attivi else self.TEXT_COLOR)
+
+    def _aggiorna_valori(righe):
+        parti = [[x.strip() for x in r.split("|")] for r in righe if r.strip()]
+        parti = [p + [""] * (len(colonne) - len(p)) for p in parti]
+        for chiave, i in chiavi_combo.items():
+            combo[chiave].config(values=[""] + sorted({p[i] for p in parti if p[i] not in ("", "—")}))
+        anni = set()
+        for p in parti:
+            for testo in (p[2], p[0].split(" ")[0]):
+                d = _parse_data_flessibile(testo)
+                if d:
+                    anni.add(str(d.year))
+        cb_anno.config(values=[""] + sorted(anni, reverse=True))
+
     idx_riga = {}
     def carica_righe():
         idx_riga.clear()
         tree.delete(*tree.get_children())
+        lbl_conta.config(text="")
         if not os.path.exists(LOG_IMPORTAZIONI):
             tree.insert("", "end", values=["Nessun record"] + [""] * (len(colonne) - 1))
             return
@@ -99,31 +258,62 @@ def mostra_log_importazioni(self):
         if not righe:
             tree.insert("", "end", values=["Nessun record"] + [""] * (len(colonne) - 1))
             return
+        _aggiorna_valori(righe)
         for n_riga, riga in enumerate(righe):
             if not riga.strip():
                 continue
             parti = [p.strip() for p in riga.strip().split("|")]
             while len(parti) < len(colonne):
                 parti.append("")
+            if not _passa(parti):
+                continue
             iid = tree.insert("", "end", values=parti[:len(colonne)])
             idx_riga[iid] = n_riga
+        totale = sum(1 for r in righe if r.strip())
+        lbl_conta.config(text=f"{len(idx_riga)} di {totale} righe")
     carica_righe()
+    def applica_filtri(*_):
+        if stato_f["sosp"]:
+            return
+        stato_f["job"] = None
+        if not popup.winfo_exists():
+            return
+        var_sel_tutto.set(False)
+        aggiorna_testata()
+        carica_righe()
+    def rinvia_filtri(*_):
+        if stato_f["job"]:
+            popup.after_cancel(stato_f["job"])
+        stato_f["job"] = popup.after(400, applica_filtri)
+    def azzera_filtri(*_):
+        stato_f["sosp"] = True
+        try:
+            for v in (*f.values(), var_cerca):
+                v.set("")
+            var_campo_data.set("Movimento")
+        finally:
+            stato_f["sosp"] = False
+        applica_filtri()
+    def apri_chiudi_filtri(*_):
+        stato_f["aperta"] = not stato_f["aperta"]
+        if stato_f["aperta"]:
+            body.pack(fill="x")
+        else:
+            body.pack_forget()
+        aggiorna_testata()
+    for var in (*(f[k] for k in (*chiavi_combo, "anno", "mese")), var_campo_data):
+        var.trace_add("write", applica_filtri)
+    for var in (*(f[k] for k in chiavi_testo), var_cerca):
+        var.trace_add("write", rinvia_filtri)
+    for w in (lbl_freccia, lbl_head):
+        w.bind("<Button-1>", apri_chiudi_filtri)
+    lbl_azzera_f.bind("<Button-1>", azzera_filtri)
+    aggiorna_testata()
     for i, col in enumerate(colonne):
         tree.heading(col, text=col, anchor="w",
              command=lambda c=col: self.treeview_sort_column(tree, c, False))
         tree.column(col, width=larghezze[i], minwidth=larghezze[i],
             stretch=(col == "Tag"), anchor="w")
-
-    def _parse_data_flessibile(data_str):
-        if not data_str:
-            return None
-        data_str = str(data_str).strip()
-        for fmt in ("%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d"):
-            try:
-                return datetime.strptime(data_str, fmt).date()
-            except ValueError:
-                pass
-        return None
 
     def vai_a_movimento(event):
         sel = tree.selection()
@@ -223,24 +413,24 @@ def mostra_log_importazioni(self):
         if not sel:
             self.show_custom_warning("Attenzione", "Seleziona una o più righe (Ctrl+clic, Maiusc+clic, oppure Seleziona Tutto).")
             return
-        _solo_log = [i for i in sel if str(tree.item(i, "values")[1]).strip().upper() in ("SALTATA", "DOPPIA", "CANC")]
+        _solo_log = [i for i in sel if str(tree.item(i, "values")[1]).strip().upper() in ("SALTATA", "DOPPIA", "CANC", "INVIO")]
         _con_spesa = len(sel) - len(_solo_log)
         _riga = lambda n: f"{n} riga" if n == 1 else f"{n} righe"
         if _con_spesa == 0:
-            _txt = (f"Rimuovere {_riga(len(sel))} dal log?\n\nSono doppioni, movimenti saltati o cancellati: "
+            _txt = (f"Rimuovere {_riga(len(sel))} dal log?\n\nSono doppioni, invii al telefono, movimenti saltati o cancellati: "
                     f"nessuna spesa viene cancellata dal database.")
         else:
             _txt = (f"Eliminare {_riga(len(sel))} selezionate?\n\nVengono cancellate le spese corrispondenti "
                     f"dal database e le righe dal log. Operazione non annullabile.")
             if _solo_log:
-                _txt += (f"\n\n{_riga(len(_solo_log))} (SALTATA/DOPPIA/CANC) verranno tolte solo dal log, "
+                _txt += (f"\n\n{_riga(len(_solo_log))} (SALTATA/DOPPIA/CANC/INVIO) verranno tolte solo dal log, "
                          f"senza toccare le spese.")
         if not self.show_custom_askyesno("Elimina a blocco", _txt):
             return
         eliminate = mancanti = 0
         for iid in sel:
             v = tree.item(iid, "values")
-            if str(v[1]).strip().upper() in ("SALTATA", "DOPPIA", "CANC"):
+            if str(v[1]).strip().upper() in ("SALTATA", "DOPPIA", "CANC", "INVIO"):
                 continue
             giorno = _parse_data_flessibile(v[2])
             try:
@@ -288,7 +478,7 @@ def mostra_log_importazioni(self):
         scartate = 0
         for iid, n_riga in idx_riga.items():
             v = tree.item(iid, "values")
-            if str(v[1]).strip().upper() == "CANC":
+            if str(v[1]).strip().upper() in ("CANC", "INVIO"):
                 continue
             if str(v[1]).strip().upper() in ("SALTATA", "DOPPIA"):
                 orfane.append(n_riga)
@@ -472,7 +662,7 @@ def mostra_log_importazioni(self):
         self.show_toast("Log azzerato.", duration=2000)
 
     btns = tk.Frame(popup, bg=self.COLOR_BACKGROUND)
-    btns.grid(row=2, column=0, pady=10, padx=15, sticky="ew")
+    btns.grid(row=3, column=0, pady=10, padx=15, sticky="ew")
     for i in range(5):
         btns.columnconfigure(i, weight=1)
     lbl_esporta = ttk.Label(btns, image=self.icone_gui.get("salva"),
