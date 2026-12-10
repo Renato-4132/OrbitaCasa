@@ -4214,7 +4214,7 @@ class GestioneSpese(tk.Tk):
             self.show_custom_warning("Errore", "Mese o anno non validi")
             
     # Reconfigurazione Dinamica della Tabella Statistiche per Modalità di Visualizzazione
-    def set_stats_mode(self, mode, salva=False):
+    def set_stats_mode(self, mode, salva=False, filtro_tipo=None):
         if hasattr(self, 'btn_modifica_sel'):
             fw = self.focus_get()
             campo_attivo = fw is not None and fw.winfo_class() in ("Entry", "TEntry", "TCombobox", "Text", "TSpinbox", "Spinbox")
@@ -4222,6 +4222,7 @@ class GestioneSpese(tk.Tk):
                 self.reset_modifica_form()
         if not hasattr(self, 'stats_table') or not self.stats_table.winfo_exists():
             return 
+        self._stats_filtro_tipo = filtro_tipo if mode == "mese" else None
         if hasattr(self, 'stats_mode'):
             self.stats_mode.set(mode)
             if salva:
@@ -4265,7 +4266,8 @@ class GestioneSpese(tk.Tk):
                 self.stats_table.config(selectmode="extended")
                 ref = getattr(self, 'stats_refdate', datetime.date.today())
                 m_name = self.get_month_name(ref.month) if hasattr(self, 'get_month_name') else str(ref.month)
-                self.stats_label.config(text=f"Riepilogo Mensile {m_name} {ref.year}", foreground="dodgerblue", font=("Arial", 10, "bold"))
+                _suf_f = {"Entrata": " - solo Entrate", "Uscita": " - solo Uscite"}.get(getattr(self, "_stats_filtro_tipo", None), "")
+                self.stats_label.config(text=f"Riepilogo Mensile {m_name} {ref.year}{_suf_f}", foreground="dodgerblue", font=("Arial", 10, "bold"))
                 if ref.month != datetime.date.today().month or ref.year != datetime.date.today().year:
                     self.blink_label_colors(self.stats_label, "dodgerblue", "orange")
                 else:
@@ -4447,6 +4449,7 @@ class GestioneSpese(tk.Tk):
         tot_entrate, tot_uscite = 0.0, 0.0
         oggi = datetime.date.today()
         ref = self.stats_refdate
+        _filtro = getattr(self, "_stats_filtro_tipo", None) if mode == "mese" else None
         if mode == "giorno":
             try:
                 giorno = datetime.datetime.strptime(self.cal.get_date(), "%d-%m-%Y").date()
@@ -4588,6 +4591,8 @@ class GestioneSpese(tk.Tk):
                 return
             for cat in sorted(totali.keys()):
                 for tipo in ("Entrata", "Uscita"):
+                    if _filtro and tipo != _filtro:
+                        continue
                     if totali[cat][tipo] > 0:
                         tag = "futuro" if cat in future_cats else ("entrata" if tipo == "Entrata" else "uscita")
                         if (tipo == "Uscita" and cat not in future_cats and mode == "mese"
@@ -4618,7 +4623,7 @@ class GestioneSpese(tk.Tk):
                         else:
                             tot_uscite += totali[cat][tipo]
             for cat in sorted(_quote_pian.keys()):
-                if _quote_pian[cat] > 0:
+                if _quote_pian[cat] > 0 and _filtro != "Entrata":
                     _item_prom_st = self.stats_table.insert(
                         "", "end",
                         values=(cat, _fmt_it_safe(_quote_pian[cat]), "Pianificata"),
@@ -4633,8 +4638,10 @@ class GestioneSpese(tk.Tk):
                         pass
                     if _flag_pian:
                         tot_uscite += _quote_pian[cat]
-            if _flag_pian:
+            if _flag_pian and _filtro != "Entrata":
                 tot_uscite -= _escluse_tot
+            if _filtro and not self.stats_table.get_children():
+                self.stats_table.insert("", "end", values=("Nessun movimento", "", ""), tags=("vuoto",))
         diff = tot_entrate - tot_uscite
         colore_fg = "dodgerblue" if diff >= 0 else "red"
         txt_tot = f"Totale Entrate: {_fmt_it(tot_entrate)}    Totale Uscite: {_fmt_it(tot_uscite)}    Differenza: {_fmt_it(diff)}"
@@ -4652,6 +4659,8 @@ class GestioneSpese(tk.Tk):
                         if d.year != ref.year:
                             continue
                     for entry in sp:
+                        if _filtro and entry[3] != _filtro:
+                            continue
                         if not self.considera_ricorrenze_var.get():
                             if mode == "totali" and d > oggi:
                                 continue
@@ -4965,6 +4974,7 @@ class GestioneSpese(tk.Tk):
     def _cicla_cruscotto(self, salva=False):
         self._cruscotto_stato = (getattr(self, '_cruscotto_stato', 0) + 1) % 3
         stato = self._cruscotto_stato
+        self._tip_nascondi()
         if salva:
             _salva_chiave_config("analisi_mese_vista", stato)
         self.mese_notebook.pack_forget()
@@ -4987,21 +4997,34 @@ class GestioneSpese(tk.Tk):
                 H = self.cruscotto_canvas.winfo_height() or 300
                 col = 0 if e.x < W // 2 else 1
                 row = 0 if e.y < H // 2 else 1
-                filtri = [("Entrata", None), (None, "Uscita"), (None, None), (None, None)]
+                # quadranti: 0 Entrate | 1 Uscite | 2 Saldo (tutto) | 3 Budget % (uscite)
+                filtri = ["Entrata", "Uscita", None, "Uscita"]
                 idx = row * 2 + col
-                tipo_f, _ = filtri[idx]
+                tipo_f = filtri[idx]
                 now2 = datetime.date.today()
                 self.stats_refdate = datetime.date(now2.year, now2.month, 1)
-                self.stats_mode.set("mese")
-                self.update_stats()
+                self._tip_nascondi()
+                self.mostra_treeview_statistiche()
+                self.set_stats_mode("mese", filtro_tipo=tipo_f)
             def _on_cruscotto_resize(e):
                 if getattr(self, '_cruscotto_resize_job', None):
                     self.after_cancel(self._cruscotto_resize_job)
                 self._cruscotto_resize_job = self.after(150, lambda: self.aggiorna_cruscotto(
                     year=datetime.date.today().year,
                     month=datetime.date.today().month))
+            def _on_cruscotto_motion(e):
+                W = self.cruscotto_canvas.winfo_width() or 460
+                H = self.cruscotto_canvas.winfo_height() or 300
+                idx = (0 if e.y < H // 2 else 1) * 2 + (0 if e.x < W // 2 else 1)
+                self._tip_programma(("cru", idx), lambda: self._tip_testo_cruscotto(idx))
+            def _on_cruscotto_dx(e):
+                self._tip_nascondi()
+                self.apri_fondo_risparmio()
             self.cruscotto_canvas.bind("<Double-1>", _on_cruscotto_click)
-            self.cruscotto_canvas.bind("<Button-3>", lambda e: self.apri_fondo_risparmio())
+            self.cruscotto_canvas.bind("<Button-1>", lambda e: self._tip_nascondi())
+            self.cruscotto_canvas.bind("<Button-3>", _on_cruscotto_dx)
+            self.cruscotto_canvas.bind("<Motion>", _on_cruscotto_motion)
+            self.cruscotto_canvas.bind("<Leave>", lambda e: self._tip_nascondi())
             self.cruscotto_canvas.bind("<Configure>", _on_cruscotto_resize)
             if hasattr(self, '_hint_label_analisi'):
                 self._hint_label_analisi.config(text=" Doppio clic → Dettaglio  |  Clic Dx → Fondo Risparmio")
@@ -5014,8 +5037,124 @@ class GestioneSpese(tk.Tk):
                     self.after_cancel(self._conti_resize_job)
                 self._conti_resize_job = self.after(150, self.aggiorna_conti_canvas)
             self.conti_canvas.bind("<Configure>", _on_conti_resize)
+            def _conto_sotto(e):
+                for _x1, _y1, _x2, _y2, _nome in getattr(self.conti_canvas, "_righe_hit", []):
+                    if _x1 <= e.x <= _x2 and _y1 <= e.y <= _y2:
+                        return _nome
+                return None
+            def _on_conti_motion(e):
+                _nome = _conto_sotto(e)
+                self.conti_canvas.configure(cursor="hand2" if _nome else "")
+                self._tip_programma(("conto", _nome) if _nome else None,
+                                    lambda: self._tip_testo_conto(_nome))
+            def _on_conti_sx(e):
+                if _conto_sotto(e):
+                    self._tip_nascondi()
+                    self.open_saldo_conto()
+            self.conti_canvas.configure(cursor="")
+            self.conti_canvas.bind("<Motion>", _on_conti_motion)
+            self.conti_canvas.bind("<Leave>", lambda e: self._tip_nascondi())
+            self.conti_canvas.bind("<Button-1>", _on_conti_sx)
+            def _on_conti_dx(e):
+                _nome = _conto_sotto(e)
+                if _nome:
+                    self._tip_nascondi()
+                    self.open_saldo_conto(tab_iniziale="movimenti", conto_filtro=_nome)
+            self.conti_canvas.bind("<Button-3>", _on_conti_dx)
             if hasattr(self, '_hint_label_analisi'):
-                self._hint_label_analisi.config(text=" Saldi Portafoglio Bancario")
+                self._hint_label_analisi.config(text=" Clic → Portafoglio  |  Clic Dx → Movimenti conto")
+
+    # Tooltip di cruscotto e barre conti
+    def _tip_nascondi(self):
+        if getattr(self, '_tip_job', None):
+            self.after_cancel(self._tip_job)
+            self._tip_job = None
+        self._tip_chiave = None
+        if self.tooltip_win and self.tooltip_win.winfo_exists():
+            self.tooltip_win.withdraw()
+
+    def _tip_programma(self, chiave, testo_fn):
+        if chiave == getattr(self, '_tip_chiave', None):
+            return
+        self._tip_nascondi()
+        if chiave is None:
+            return
+        self._tip_chiave = chiave
+        def mostra():
+            self._tip_job = None
+            testo = testo_fn()
+            if testo:
+                x, y = self.winfo_pointerxy()
+                canvas = self.cruscotto_canvas if chiave[0] == "cru" else self.conti_canvas
+                self.esegui_disegno_ricco(testo, x, y,
+                    posiziona=lambda w, h: self._tooltip_accanto(canvas, w, h, x, y))
+        self._tip_job = self.after(500, mostra)
+
+    @staticmethod
+    def _tip_riga(etichetta, imp, simbolo=None):
+        if simbolo is None:
+            simbolo = "▲" if imp >= 0 else "▼"
+        return ("riga", simbolo, etichetta, [f"{_fmt_it(imp)} €"], None, None)
+
+    def _tip_elenco(self, titolo, movimenti, max_righe):
+        # movimenti: (data, testo, importo con segno)
+        ordinati = sorted(movimenti, key=lambda m: m[0], reverse=True)
+        el = [("sep",), ("nota", titolo)]
+        el += [self._tip_riga(f"{g:%d/%m} {testo}", abs(imp), "▲" if imp >= 0 else "▼")
+               for g, testo, imp in ordinati[:max_righe]]
+        if len(ordinati) > max_righe:
+            el.append(("nota", f"... e altri {len(ordinati) - max_righe}"))
+        if not ordinati:
+            el.append(("nota", "Nessun movimento"))
+        return el
+
+    def _tip_testo_cruscotto(self, idx):
+        d = getattr(self.cruscotto_canvas, '_dati', None)
+        if not d:
+            return None
+        entrate, uscite, target = d["entrate"], d["uscite"], d["target"]
+        titolo = ("Entrate del mese", "Uscite del mese", "Saldo del mese", "Budget del mese")[idx]
+        el = [("titolo", titolo), ("sep",)]
+        if idx < 2:
+            tipo = "Entrata" if idx == 0 else "Uscita"
+            simbolo = "▲" if idx == 0 else "▼"
+            prec = datetime.date.today().replace(day=1) - datetime.timedelta(days=1)
+            tot_prec = sum(v[2] for g, voci in self.spese.items()
+                           if (g.year, g.month) == (prec.year, prec.month)
+                           for v in voci if (v[3] == "Entrata") == (idx == 0))
+            attuale = entrate if idx == 0 else uscite
+            el += [self._tip_riga("Totale", attuale, simbolo),
+                   self._tip_riga("Mese scorso (intero)", tot_prec, " "),
+                   self._tip_riga("Differenza", attuale - tot_prec, " "),
+                   ("nota", f"Movimenti: {d['n'][tipo]}")]
+            el += self._tip_elenco("Ultimi movimenti",
+                                   [m for m in d["mov"] if (m[2] >= 0) == (idx == 0)], 8)
+        elif idx == 2:
+            el += [self._tip_riga("Entrate", entrate, "▲"),
+                   self._tip_riga("Uscite", uscite, "▼"),
+                   self._tip_riga("Saldo", entrate - uscite)]
+            el += self._tip_elenco("Ultimi movimenti", d["mov"], 8)
+        elif not target > 0:
+            el.append(("nota", "Nessun budget impostato"))
+        else:
+            residuo = target - uscite
+            el += [self._tip_riga("Speso", uscite, " "),
+                   self._tip_riga("Tetto", target, " "),
+                   self._tip_riga("Residuo" if residuo >= 0 else "Sforamento", abs(residuo),
+                                  "▲" if residuo >= 0 else "▼"),
+                   ("nota", f"Utilizzo {uscite / target * 100:.0f}% ({d['fonte']})")]
+            el += self._tip_elenco("Ultime uscite", [m for m in d["mov"] if m[2] < 0], 8)
+        return {"elementi": el, "barra": None}
+
+    def _tip_testo_conto(self, nome):
+        info = getattr(self.conti_canvas, '_info', {}).get(nome)
+        if not info:
+            return None
+        el = [("titolo", f"{nome} ({info['tipo']})"), ("sep",),
+              self._tip_riga("Saldo", info["saldo"])]
+        el += self._tip_elenco("Ultimi movimenti", info["mov"], 5)
+        el += [("sep",), ("nota", "Clic: Portafoglio | Dx: Movimenti")]
+        return {"elementi": el, "barra": None}
 
     def aggiorna_conti_canvas(self):
         c = self.conti_canvas
@@ -5025,6 +5164,8 @@ class GestioneSpese(tk.Tk):
         if W < 10 or H < 10:
             return
         c.delete("all")
+        c._righe_hit = []
+        c._info = {}
         testo_color = getattr(self, 'TEXT_COLOR', '#E8E8E8')
         try:
             with open(PORTAFOGLIO_BANCARIO, "r", encoding="utf-8") as f:
@@ -5060,6 +5201,10 @@ class GestioneSpese(tk.Tk):
                 saldi_visualizzati[cid] = 0.0
         oggi = datetime.date.today()
         include_futuri = self.considera_ricorrenze_var.get()
+        ultimo = {}
+        def _segna(cid, giorno, testo, imp):
+            if giorno <= oggi:
+                ultimo.setdefault(cid, []).append((giorno, testo, imp))
         for d, voci in self.spese.items():
             if not include_futuri and d > oggi:
                 continue
@@ -5069,6 +5214,7 @@ class GestioneSpese(tk.Tk):
                     try:
                         imp = float(v[2])
                         saldi_visualizzati[cid_v] += imp if str(v[3]) == "Entrata" else -imp
+                        _segna(cid_v, d, v[1] or v[0], imp if str(v[3]) == "Entrata" else -imp)
                     except Exception:
                         pass
         for tf in trasferimenti:
@@ -5090,8 +5236,10 @@ class GestioneSpese(tk.Tk):
             id_a = tf.get("a", "")
             if id_da in saldi_visualizzati:
                 saldi_visualizzati[id_da] -= imp
+                _segna(id_da, giorno, "Trasferimento", -imp)
             if id_a in saldi_visualizzati:
                 saldi_visualizzati[id_a] += imp
+                _segna(id_a, giorno, "Trasferimento", imp)
         totale = sum(saldi_visualizzati.values())
         n = len(conti)
         PAD_TOP  = 34
@@ -5118,6 +5266,8 @@ class GestioneSpese(tk.Tk):
                           fill=testo_color, font=("Arial", 9, "bold"), anchor="w")
             bar_y1 = y_center - BAR_H // 2
             bar_y2 = y_center + BAR_H // 2
+            c._righe_hit.append((BAR_X, bar_y1, BAR_X + BAR_MAX_W, bar_y2, nome))
+            c._info[nome] = {"saldo": saldo, "tipo": tipo, "mov": ultimo.get(cid, [])}
             c.create_rectangle(BAR_X, bar_y1, BAR_X + BAR_MAX_W, bar_y2,
                                fill="#2a2a2a", outline="")
             bar_w = max(4, int(abs(saldo) / max_saldo * BAR_MAX_W))
@@ -5164,22 +5314,35 @@ class GestioneSpese(tk.Tk):
         font_valore = _carica_font(13*SCALE)
         font_small  = _carica_font(10*SCALE)
         entrate = uscite = 0.0
+        n_mov = {"Entrata": 0, "Uscita": 0}
+        movimenti = []
         for d, sp in self.spese.items():
             if d.year == year and d.month == month:
                 for entry in sp:
                     if hasattr(self, "considera_ricorrenze_var") and not self.considera_ricorrenze_var.get():
                         if d > now:
                             continue
+                    movimenti.append((d, entry[1] or entry[0],
+                                      entry[2] if entry[3] == "Entrata" else -entry[2]))
                     if entry[3] == "Entrata":
                         entrate += entry[2]
+                        n_mov["Entrata"] += 1
                     else:
                         uscite += entry[2]
+                        n_mov["Uscita"] += 1
         saldo = entrate - uscite
-        target = getattr(self, 'budget_mensile', 0.0) or 1.0
+        target = getattr(self, 'budget_mensile', 0.0) or 0.0
+        fonte = "Target Mese" if target > 0 else "somma budget categorie"
+        if not target > 0:
+            try:
+                target = sum(float(v) for v in (getattr(self, 'budget_categorie', {}) or {}).values() if v and float(v) > 0)
+            except Exception:
+                target = 0.0
+        budget_nd = not (target > 0)
         budget_pct = min(uscite / target, 1.0) if target > 0 else 0.0
         massimo = max(entrate, uscite, 1.0)
         saldo_colore_hex  = "#00AA00" if saldo >= 0 else "#CC0000"
-        budget_colore_hex = "#00AA00" if budget_pct < 0.8 else ("#FF8800" if budget_pct < 1.0 else "#CC0000")
+        budget_colore_hex = "#777777" if budget_nd else "#00AA00" if budget_pct < 0.8 else ("#FF8800" if budget_pct < 1.0 else "#CC0000")
         SW, SH = W * SCALE, H * SCALE
         bg_color = getattr(self, 'COLOR_WIDGET_BG', "#1E1E1E")
         img = Image.new("RGB", (SW, SH), bg_color)
@@ -5203,6 +5366,8 @@ class GestioneSpese(tk.Tk):
             draw.ellipse([cx-rc, cy-rc, cx+rc, cy+rc], fill=colore_hex)
             if formato == "€":
                 testo = f"{_fmt_it(valore)} €"
+            elif formato == "nd":
+                testo = "N/D"
             else:
                 testo = f"{valore*100:.0f}%"
             draw.text((cx, cy + 36), testo, fill=colore_hex, anchor="mm", font=font_valore)
@@ -5229,7 +5394,7 @@ class GestioneSpese(tk.Tk):
             (gw // 2,     cy_top, entrate,    massimo, "#00CC66",        "Entrate", "€"),
             (W - gw // 2, cy_top, uscite,     massimo, "#CC3333",        "Uscite",  "€"),
             (gw // 2,     cy_bot, abs(saldo), massimo, saldo_colore_hex, "Saldo",   "€"),
-            (W - gw // 2, cy_bot, budget_pct, 1.0,    budget_colore_hex,"Budget %","%"),
+            (W - gw // 2, cy_bot, budget_pct, 1.0,    budget_colore_hex,"Budget %","nd" if budget_nd else "%"),
         ]
         for cx, cy, val, mx, col, tit, fmt in positions:
             disegna_gauge_pil(draw, cx, cy, r, val, mx, col, tit, fmt)
@@ -5240,6 +5405,8 @@ class GestioneSpese(tk.Tk):
         c.delete("all")
         c.create_image(0, 0, anchor="nw", image=photo)
         c._cruscotto_photo = photo
+        c._dati = {"entrate": entrate, "uscite": uscite, "target": target,
+                   "fonte": fonte, "n": n_mov, "mov": movimenti}
                       
     def on_stats_table_right_click(self, event):
         try:
@@ -5962,6 +6129,21 @@ class GestioneSpese(tk.Tk):
             self._anima_label_valore(self.lbl_budget_mese, rimanente_m)
             self._anima_label_valore(self.lbl_budget_anno, rimanente_a)
             
+    # Posizione fissa di fianco al riquadro, dentro la finestra principale
+    def _tooltip_accanto(self, canvas, w, h, x, y):
+        sin, alto = self.winfo_rootx(), self.winfo_rooty()
+        des, basso = sin + self.winfo_width(), alto + self.winfo_height()
+        cx = canvas.winfo_rootx()
+        py = max(alto, min(y - 20, basso - h))
+        if cx - w - 4 >= sin:
+            return cx - w - 4, py
+        if cx + canvas.winfo_width() + 4 + w <= des:
+            return cx + canvas.winfo_width() + 4, py
+        # non c'è spazio di fianco: sopra o sotto il mouse
+        px = max(sin, min(x - w // 2, des - w))
+        py = y - h - 12 if y - h - 12 >= alto else y + 18
+        return px, py
+
     # Mostra i Tooltip Movimenti in TkCalendar 
     def mostra_tooltip(self, event):
         if self.tooltip_timer:
@@ -6040,7 +6222,13 @@ class GestioneSpese(tk.Tk):
                 padx=10, 
                 pady=2
             ).pack(anchor="w")
-        self.tooltip_win.geometry(f"+{x+15}+{y+10}")
+        self.tooltip_win.update_idletasks()
+        w, h = self.tooltip_win.winfo_reqwidth(), self.tooltip_win.winfo_reqheight()
+        des = self.winfo_rootx() + self.winfo_width()
+        basso = self.winfo_rooty() + self.winfo_height()
+        px = x + 15 if x + 15 + w <= des else x - w - 15
+        py = y + 10 if y + 10 + h <= basso else y - h - 10
+        self.tooltip_win.geometry(f"+{max(0, px)}+{max(0, py)}")
         self.tooltip_win.update_idletasks()
         self.tooltip_win.deiconify()
         self.tooltip_win.attributes("-topmost", True)
@@ -6353,7 +6541,7 @@ def _rb():
         pass
 def _rc():
     try:
-        E_H_B = "be9f3624e8edaa7e7d026ea9377b755f931c99fcc3243aa9ecaaeae9e38b72d8"
+        E_H_B = "8f19c83b0c22115a0f73c2624f6571b4cd9c7981234b61a979dcafc1189460e1"
         righe = open(__file__, "rb").readlines()
         contenuto = b"".join(r for r in righe if b"E_H_B" not in r)
         _h = hashlib.sha256(contenuto).hexdigest()
