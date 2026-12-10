@@ -439,7 +439,18 @@ def _lega_riga(self, widgets, categoria, bg, fg, periodo=None):
         w.bind("<Leave>", _spento)
         w.bind("<Button-3>", _destro)
 
-def esegui_disegno_ricco(self, contenuto, x, y):
+def _dentro_finestra(self, x, y, w, h, dx, dy):
+    sin, alto = self.winfo_rootx(), self.winfo_rooty()
+    des, basso = sin + self.winfo_width(), alto + self.winfo_height()
+    if w > des - sin:
+        sin, des = 0, self.winfo_screenwidth()
+    if h > basso - alto:
+        alto, basso = 0, self.winfo_screenheight()
+    px = x + dx if x + dx + w <= des else x - w - dx
+    py = y + dy if y + dy + h <= basso else y - h - dy
+    return max(sin, min(px, des - w)), max(alto, min(py, basso - h))
+
+def esegui_disegno_ricco(self, contenuto, x, y, posiziona=None):
     import tkinter as tk
     if not self.tooltip_win or not self.tooltip_win.winfo_exists():
         self.tooltip_win = tk.Toplevel(self)
@@ -569,7 +580,10 @@ def esegui_disegno_ricco(self, contenuto, x, y):
     else:
         self.tooltip_win.unbind("<Leave>")
     dx, dy = (8, 6) if interattivo else (15, 10)
-    self.tooltip_win.geometry(f"+{x+dx}+{y+dy}")
+    self.tooltip_win.update_idletasks()
+    w, h = self.tooltip_win.winfo_reqwidth(), self.tooltip_win.winfo_reqheight()
+    px, py = posiziona(w, h) if posiziona else _dentro_finestra(self, x, y, w, h, dx, dy)
+    self.tooltip_win.geometry(f"+{px}+{py}")
     self.tooltip_win.update_idletasks()
     self.tooltip_win.deiconify()
     self.tooltip_win.attributes("-topmost", True)

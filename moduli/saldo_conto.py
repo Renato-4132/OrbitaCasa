@@ -79,7 +79,7 @@ def _saldo_effettivo(self, conto, db):
             saldo += imp
     return saldo
 
-def open_saldo_conto(self, tab_iniziale=None):
+def open_saldo_conto(self, tab_iniziale=None, conto_filtro=None):
         from __main__ import PORTAFOGLIO_BANCARIO, EXPORT_FILES
         self.mostra_treeview_statistiche()
         if hasattr(self, '_saldo_popup') and self._saldo_popup and self._saldo_popup.winfo_exists():
@@ -88,6 +88,15 @@ def open_saldo_conto(self, tab_iniziale=None):
             if tab_iniziale == "trasferimenti" and hasattr(self, '_saldo_conto_tab_trasferimenti'):
                 try:
                     self._saldo_conto_nb.select(self._saldo_conto_tab_trasferimenti)
+                except Exception:
+                    pass
+            elif tab_iniziale == "movimenti" and hasattr(self, '_saldo_conto_tab_movimenti'):
+                try:
+                    self._saldo_conto_filtro_iniziale = conto_filtro
+                    if self._saldo_conto_nb.index(self._saldo_conto_nb.select()) == 3:
+                        self._saldo_refresh_movimenti()
+                    else:
+                        self._saldo_conto_nb.select(self._saldo_conto_tab_movimenti)
                 except Exception:
                     pass
             return
@@ -171,6 +180,7 @@ def open_saldo_conto(self, tab_iniziale=None):
         _add_tab(tab_storico,       "grafico_linea", "Storico Saldo")
         self._saldo_conto_nb = nb
         self._saldo_conto_tab_trasferimenti = tab_trasferimenti
+        self._saldo_conto_tab_movimenti = tab_movimenti
         bar_bottom = tk.Frame(popup, bg=bg)
         bar_bottom.pack(fill=tk.X, side=tk.BOTTOM, pady=(4, 6))
         def build_riepilogo():
@@ -1186,7 +1196,9 @@ def open_saldo_conto(self, tab_iniziale=None):
             v_mese = tk.StringVar(value=MESI[oggi.month])
             v_tipo = tk.StringVar(value="Tutti")
             v_cat  = tk.StringVar(value="Tutte")
-            v_conto = tk.StringVar(value="Tutti")
+            _conto_ini = getattr(self, "_saldo_conto_filtro_iniziale", None)
+            self._saldo_conto_filtro_iniziale = None
+            v_conto = tk.StringVar(value=_conto_ini or "Tutti")
             tb = tk.Frame(tab_movimenti, bg=bg)
             tb.pack(fill=tk.X, padx=10, pady=(8,4))
             def _lbl_filt(testo):
@@ -1827,6 +1839,9 @@ def open_saldo_conto(self, tab_iniziale=None):
         nb.bind("<<NotebookTabChanged>>", on_tab_change)
         if tab_iniziale == "trasferimenti":
             nb.select(tab_trasferimenti)
+        elif tab_iniziale == "movimenti":
+            self._saldo_conto_filtro_iniziale = conto_filtro
+            nb.select(tab_movimenti)
         def chiudi_portafoglio():
             if hasattr(self, '_calendario_attivo'):
                 try:
@@ -1835,7 +1850,8 @@ def open_saldo_conto(self, tab_iniziale=None):
                     pass
             for attr in ('_saldo_refresh', '_saldo_refresh_movimenti', '_saldo_refresh_storico',
                          '_saldo_refresh_conti', '_saldo_refresh_trasferimenti',
-                         '_saldo_conto_nb', '_saldo_conto_tab_trasferimenti'):
+                         '_saldo_conto_nb', '_saldo_conto_tab_trasferimenti',
+                         '_saldo_conto_tab_movimenti', '_saldo_conto_filtro_iniziale'):
                 if hasattr(self, attr):
                     delattr(self, attr)
             popup.destroy()

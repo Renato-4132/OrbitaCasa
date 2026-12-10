@@ -377,6 +377,19 @@ def mostra_categorie_popup(self):
         if self.var_budget_annuo_cat.get().strip() else None
     ])
     self.entry_budget_annuo_cat.grid(row=3, column=1, sticky="w", padx=2, pady=2)
+    def _suggerisci_budget_cat(event=None):
+        suggerisci_budget_categoria(self)
+    self.btn_suggerisci_budget_cat = ttk.Label(
+        aggiungi_cat_frame, image=self.icone_gui.get("report"),
+        text=" Suggerisci", compound="left", cursor="hand2",
+        background=self.COLOR_WIDGET_BG, font=("Arial", 9, "bold"))
+    self.btn_suggerisci_budget_cat.image = self.icone_gui.get("report")
+    self.btn_suggerisci_budget_cat.grid(row=3, column=2, columnspan=2, sticky="w", padx=(28, 4), pady=2)
+    self.btn_suggerisci_budget_cat.bind("<Button-1>", _suggerisci_budget_cat)
+    _tt_cat(self.btn_suggerisci_budget_cat,
+            "Propone budget mensile e annuale per la categoria selezionata in 'Modifica', "
+            "in base alla mediana delle spese degli ultimi 12 mesi chiusi (servono almeno 3 mesi con spese). "
+            "Premi Salva per confermare.")
 
     def _crea_btn_cat(parent, attr, icona, testo, comando):
         btn = ttk.Label(
@@ -402,6 +415,8 @@ def mostra_categorie_popup(self):
                   lambda: self.analisi_categorie(self.cat_mod_sel.get() or None))
     _crea_btn_cat(fr_strumenti, "btn_sposta_cat", "filtri", " Migra",
                   lambda: apri_gestione_categorie(self, tab="sposta"))
+    _crea_btn_cat(fr_strumenti, "btn_target_cat", "report", " Target",
+                  lambda: self.analisi_categorie(None, tab="target"))
     fr_strumenti.grid_remove()
     fr_toggle = ttk.Frame(aggiungi_cat_frame)
     fr_toggle.grid(row=5, column=0, columnspan=4, pady=(2, 0), sticky="")
@@ -432,7 +447,7 @@ def mostra_categorie_popup(self):
     for _w_str in (lbl_freccia_str, lbl_testo_str):
         _w_str.bind("<Button-1>", _toggle_strumenti)
         _tt_cat(_w_str, "Clic: mostra o nascondi gli strumenti delle categorie "
-                        "(editor categorie: elenco, dettagli, cancellazione multipla, suggerite; analisi).")
+                        "(editor categorie: elenco, dettagli, cancellazione multipla, suggerite; analisi; target mese/anno).")
     self.btn_chiudi_popup_cat = ttk.Label(
         main_frame, image=self.icone_gui.get("chiudi"),
         text=" Chiudi", compound="left", cursor="hand2", background=self.COLOR_WIDGET_BG, font=("Arial", 9, "bold")
@@ -1488,6 +1503,12 @@ def apri_gestione_categorie(self, event=None, tab=None):
     _btn(fr_b2, "filtri", " Sposta voci", lambda: self.nb_cat_av.select(self.tab_cat_av_sposta))
     _tt_cat(btn_annulla_cat,
             "Annulla la modifica: svuota i campi e toglie la selezione dalla categoria scelta, senza salvare nulla.")
+    fr_b3 = ttk.Frame(form)
+    fr_b3.grid(row=8, column=0, columnspan=2, pady=(0, 8))
+    btn_sugg_ed = _btn(fr_b3, "report", " Suggerisci budget", lambda: suggerisci_budget_categoria(self))
+    _tt_cat(btn_sugg_ed,
+            "Propone budget mensile e annuale per la categoria selezionata, in base alla mediana delle spese "
+            "degli ultimi 12 mesi chiusi (servono almeno 3 mesi con spese). Premi Salva per confermare.")
 
     _costruisci_tab_suggerite(self, self.tab_cat_av_sugg)
     self._sposta_tab = costruisci_sposta_voci(self, self.tab_cat_av_sposta)
@@ -2206,7 +2227,24 @@ def _icona_categoria_key(nome):
             return chiave
     return "tools"
 
-_COLONNE_CAT_AV = (("Classe", 9, "w"), ("Conto", 13, "w"), ("Mese", 9, "e"), ("Anno", 10, "e"), ("Tipo", 9, "w"))
+_COLONNE_CAT_AV = (("Classe", 9, "w"), ("Conto", 13, "w"), ("Budget mese", 11, "e"), ("Budget anno", 11, "e"), ("Tipo", 9, "w"))
+
+def suggerisci_budget_categoria(self):
+    from moduli import analisi_categorie as _ac
+    nome = (self.cat_mod_sel.get() or "").strip()
+    if not nome:
+        self.show_toast("Seleziona prima una categoria.")
+        return
+    movs = _ac._movimenti(self, filtrati=False)
+    n = _ac._mesi_storico(movs)
+    sugg = _ac.suggerisci_budget(movs, nome, n)
+    if not sugg:
+        self.show_toast(f"Storico insufficiente per '{nome}': servono almeno {_ac.SUGG_MIN_MESI} mesi con spese.")
+        return
+    self.var_budget_cat.set(_ac._fmt_campo(sugg[0]))
+    self.var_budget_annuo_cat.set(_ac._fmt_campo(sugg[1]))
+    self.show_toast(f"Suggerito per '{nome}': mediana su {sugg[2]} mesi con spese "
+                    f"(ultimi {n} mesi chiusi). Premi «Salva» per confermare.")
 
 def _fmt_budget_cat(v):
     return _fmt_it(v) if v and v > 0 else "–"

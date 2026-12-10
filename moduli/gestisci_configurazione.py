@@ -845,6 +845,42 @@ def gestisci_configurazione(self):
     sb_a.bind("<FocusOut>", lambda e: formatta_target(sb_a, self.var_target_anno))
     row_dati += 1
 
+    def suggerisci_target_cfg():
+        from moduli import analisi_categorie as _ac
+        movs = _ac._movimenti(self, filtrati=False)
+        n = _ac._mesi_storico(movs)
+        opzioni = _ac.suggerimenti_target(self, movs, n)
+        if not opzioni:
+            self.show_toast(f"Storico insufficiente: servono almeno {_ac.SUGG_MIN_MESI} mesi chiusi con spese "
+                            "(oppure imposta prima dei budget per categoria).")
+            return
+        titolo, _descr, m, a = opzioni[0]
+        self.var_target_mese.set(m)
+        sb_m.set(f"{m:.2f}")
+        self.var_target_anno.set(a)
+        sb_a.set(f"{a:.2f}")
+        self.show_toast(f"Target suggerito ({titolo}): Mese € {_ac._fmt_it(m)} · Anno € {_ac._fmt_it(a)}. "
+                        "Premi Salva per confermare.")
+    f_sugg_t = ttk.Frame(tab_dati)
+    f_sugg_t.grid(row=row_dati, column=0, columnspan=2, sticky="w", padx=10, pady=(0, 2))
+    img_sugg_t = self.icone_gui.get("report")
+    btn_sugg_t = ttk.Label(
+            f_sugg_t,
+            compound="left",
+            image=img_sugg_t,
+            text=" Suggerisci target" if img_sugg_t else "Suggerisci target",
+            background=self.COLOR_WIDGET_BG,
+            foreground=self.TEXT_COLOR,
+            cursor="hand2",
+            padding=(10, 5)
+    )
+    btn_sugg_t.image = img_sugg_t
+    btn_sugg_t.pack(side="left")
+    btn_sugg_t.bind("<Button-1>", lambda e: suggerisci_target_cfg())
+    ttk.Label(f_sugg_t, text="  Calcola Target Mese e Anno dallo storico delle spese (o dalla somma dei budget).",
+              foreground="gray", font=("Arial", 8, "italic")).pack(side="left")
+    row_dati += 1
+
     ttk.Separator(tab_dati, orient='horizontal', style="Rosso.TSeparator").grid(row=row_dati, column=0, columnspan=3, sticky="ew", pady=5)
     row_dati += 1
 
