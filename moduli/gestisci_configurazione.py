@@ -1267,9 +1267,9 @@ def gestisci_configurazione(self):
         threading.Thread(target=_risolvi_apk, args=(_repo_apk, _d_apk), daemon=True).start()
         _controlla_apk(_d_apk, _lbl_apk)
     row_sync += 1
-    ttk.Separator(main_frame, orient='horizontal', style="Rosso.TSeparator").pack(fill="x", pady=(3, 3))
     button_frame = ttk.Frame(main_frame)
-    button_frame.pack(side="bottom", pady=(2, 4))
+    button_frame.pack(side="bottom", pady=(2, 4), before=notebook)
+    ttk.Separator(main_frame, orient='horizontal', style="Rosso.TSeparator").pack(side="bottom", fill="x", pady=(3, 3), before=notebook)
     img_salva_cfg = self.icone_gui.get("salva")
     save_button = ttk.Label(
             button_frame,

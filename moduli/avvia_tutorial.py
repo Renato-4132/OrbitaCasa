@@ -135,7 +135,7 @@ def _avvia_tutorial(self, da_menu=False):
             "punti": [
                 "FairShare — dividi le spese tra coinquilini",
                 "ImmoBil — gestisci immobili e affitti",
-                "MyBuisness — clienti, fatture, magazzino",
+                "MyBusiness — clienti, fatture, magazzino",
                 "Portafoglio — azioni, ETF e crypto live",
                 "Dieta & Benessere — calorie, peso, passi",
                 "Movimenti Ricorrenti — bollette automatiche",
@@ -898,12 +898,31 @@ def configurazione_guidata(self, passo=None):
         form = tk.Frame(area, bg=bg)
         form.pack(anchor="w", pady=(0, 8))
         etichetta(form, "Gemini API Key").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
-        ttk.Entry(form, textvariable=self.var_gemini_api_key, width=32, show="•").grid(row=0, column=1, sticky="w")
+        ent_chiave = ttk.Entry(form, textvariable=self.var_gemini_api_key, width=56, show="•")
+        ent_chiave.grid(row=0, column=1, sticky="w")
+        lbl_occhio = tk.Label(form, bg=bg, fg=fg, cursor="hand2", font=("Arial", 11))
+        lbl_occhio.grid(row=0, column=2, sticky="w", padx=6)
+
+        def icona_occhio(visibile):
+            img = self.icone_gui.get("occhio_chiuso" if visibile else "occhio")
+            if img:
+                lbl_occhio.config(image=img, text="")
+                lbl_occhio.image = img
+            else:
+                lbl_occhio.config(image="", text="🔒" if visibile else "👁")
+
+        def mostra_nascondi():
+            visibile = not str(ent_chiave.cget("show"))
+            ent_chiave.config(show="•" if visibile else "")
+            icona_occhio(not visibile)
+
+        lbl_occhio.bind("<Button-1>", lambda e: mostra_nascondi())
+        icona_occhio(False)
         btn(form, "api_key", "Ottieni",
-            lambda: webbrowser.open("https://aistudio.google.com/app/apikey")).grid(row=0, column=2, sticky="w")
+            lambda: webbrowser.open("https://aistudio.google.com/app/apikey")).grid(row=0, column=3, sticky="w")
         etichetta(form, "Modello Gemini").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=3)
-        ttk.Entry(form, textvariable=self.var_gemini_model, width=32).grid(row=1, column=1, sticky="w")
-        btn(form, "search", "Scegli", lambda: self.fetch_gemini_models()).grid(row=1, column=2, sticky="w")
+        ttk.Entry(form, textvariable=self.var_gemini_model, width=56).grid(row=1, column=1, sticky="w")
+        btn(form, "search", "Scegli", lambda: self.fetch_gemini_models()).grid(row=1, column=3, sticky="w")
 
         def importa():
             if not salva_chiave():
@@ -920,6 +939,7 @@ def configurazione_guidata(self, passo=None):
         btn(bt, "documenti", "Importa documenti (estratti conto, PDF…)", importa).pack(side="left")
         btn(bt, "aggiungi", "Inserimento rapido…",
             lambda: self.apri_inserimento_rapido(_evento_giorno())).pack(side="left", padx=8)
+        testo(area, "Hai più estratti? Importali uno dopo l'altro, poi premi Avanti.")
         testo(area, "Dopo l'importazione i saldi dei conti si riallineano da soli: oggi ogni conto mostra "
                     "il saldo che hai scritto in «Carte e conti».")
         barra_navigazione(azione_avanti=lambda: salva_chiave() and avanti())
