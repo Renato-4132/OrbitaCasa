@@ -1266,6 +1266,7 @@ def apri_gestione_categorie(self, event=None, tab=None):
         for v in self.cat_av_vars.values():
             v.set(False)
         self.reset_campi_categoria()
+        _carica_target_editor(self)
         _seleziona_tab_editor(self, tab)
         return
     popup = tk.Toplevel(self, bg=self.COLOR_TOPLEVEL)
@@ -1509,6 +1510,11 @@ def apri_gestione_categorie(self, event=None, tab=None):
     _tt_cat(btn_sugg_ed,
             "Propone budget mensile e annuale per la categoria selezionata, in base alla mediana delle spese "
             "degli ultimi 12 mesi chiusi (servono almeno 3 mesi con spese). Premi Salva per confermare.")
+    btn_sugg_tutte = _btn(fr_b3, "filtri", " Suggerisci tutte", lambda: suggerisci_budget_tutte(self))
+    _tt_cat(btn_sugg_tutte,
+            "Propone il budget per tutte le categorie che hanno abbastanza storico: scegli quali applicare "
+            "e vengono salvate subito.")
+    _costruisci_target_editor(self, form, _btn, 9)
 
     _costruisci_tab_suggerite(self, self.tab_cat_av_sugg)
     self._sposta_tab = costruisci_sposta_voci(self, self.tab_cat_av_sposta)
@@ -2245,6 +2251,100 @@ def suggerisci_budget_categoria(self):
     self.var_budget_annuo_cat.set(_ac._fmt_campo(sugg[1]))
     self.show_toast(f"Suggerito per '{nome}': mediana su {sugg[2]} mesi con spese "
                     f"(ultimi {n} mesi chiusi). Premi «Salva» per confermare.")
+
+def _carica_target_editor(self):
+    from moduli import analisi_categorie as _ac
+    for var, val in zip((self.var_target_mese_ed, self.var_target_anno_ed), _ac._target_correnti()):
+        var.set(_ac._fmt_campo(val) if val else "")
+
+def _costruisci_target_editor(self, form, _btn, riga):
+    self.var_target_mese_ed = tk.StringVar()
+    self.var_target_anno_ed = tk.StringVar()
+    ttk.Separator(form, orient="horizontal").grid(row=riga, column=0, columnspan=2, sticky="ew", pady=(4, 6))
+    ttk.Label(form, text="Target di spesa totale", font=("Arial", 10, "bold")).grid(
+        row=riga + 1, column=0, columnspan=2)
+    for i, (testo, var) in enumerate(((" Target €/mese:", self.var_target_mese_ed),
+                                      (" Target €/anno:", self.var_target_anno_ed)), start=riga + 2):
+        ttk.Label(form, text=testo, font=("Arial", 9, "bold")).grid(row=i, column=0, sticky="e", padx=4, pady=5)
+        ttk.Entry(form, textvariable=var, width=10).grid(row=i, column=1, sticky="w", padx=2, pady=5)
+    barra = ttk.Frame(form)
+    barra.grid(row=riga + 4, column=0, columnspan=2, pady=(4, 8))
+    _btn(barra, "report", " Calcola", lambda: _calcola_target_editor(self))
+    _btn(barra, "salva", " Salva target", lambda: _salva_target_editor(self))
+    _carica_target_editor(self)
+
+def _calcola_target_editor(self):
+    from moduli import analisi_categorie as _ac
+    movs = _ac._movimenti(self, filtrati=False)
+    opzioni = _ac.suggerimenti_target(self, movs, _ac._mesi_storico(movs))
+    if not opzioni:
+        self.show_toast(f"Storico insufficiente: servono almeno {_ac.SUGG_MIN_MESI} mesi chiusi con spese "
+                        "(oppure imposta prima dei budget per categoria).")
+        return
+    _ac._popup_suggerisci_target(self, self.nb_cat_av, opzioni, self.var_target_mese_ed, self.var_target_anno_ed)
+
+def _salva_target_editor(self):
+    import __main__ as _app
+    from moduli import analisi_categorie as _ac
+    try:
+        m = float(self.var_target_mese_ed.get().strip().replace(",", ".") or 0)
+        a = float(self.var_target_anno_ed.get().strip().replace(",", ".") or 0)
+    except ValueError:
+        self.show_toast("Target non valido: usa solo numeri (es. 1800,00).")
+        return
+    if m < 0 or a < 0:
+        self.show_toast("I Target di spesa non possono essere negativi.")
+        return
+    _app._salva_chiave_config("target_mese", m)
+    _app._salva_chiave_config("target_anno", a)
+    _app.TARGET_MESE, _app.TARGET_ANNO = m, a
+    self.budget_mensile, self.budget_annuale = m, a
+    try:
+        self.lbl_budget_mese_widget.config(text=f"Target Mese: € {_ac._fmt_it(m)}" if m > 0 else "Target Mese: N/D")
+        self.lbl_budget_anno_widget.config(text=f"Target Anno: € {_ac._fmt_it(a)}" if a > 0 else "Target Anno: N/D")
+    except Exception:
+        pass
+    for nome in ("aggiorna_monitoraggio_budget", "refresh_gui"):
+        try:
+            getattr(self, nome)()
+        except Exception:
+            pass
+    _carica_target_editor(self)
+    self.show_toast(f"Target aggiornati – Mese: € {_ac._fmt_it(m)} · Anno: € {_ac._fmt_it(a)}")
+
+def suggerisci_budget_tutte(self):
+    from moduli import analisi_categorie as _ac
+    movs = _ac._movimenti(self, filtrati=False)
+    n = _ac._mesi_storico(movs)
+    mensili = _ac._budget_dict(getattr(self, "budget_categorie", {}))
+    annuali = _ac._budget_dict(getattr(self, "budget_annuale_categorie", {}))
+    righe = []
+    for cat in sorted(self.categorie, key=str.lower):
+        sugg = _ac.suggerisci_budget(movs, cat, n)
+        if sugg:
+            k = cat.strip().title()
+            righe.append((cat, mensili.get(k, 0.0), sugg[0], annuali.get(k, 0.0), sugg[1]))
+    if not righe:
+        self.show_toast(f"Storico insufficiente: servono almeno {_ac.SUGG_MIN_MESI} mesi chiusi con spese.")
+        return
+
+    def applica(scelte, con_annuale):
+        for cat, mese, anno in scelte:
+            self.budget_categorie[cat] = mese
+            if con_annuale:
+                self.budget_annuale_categorie[cat] = anno
+        self.save_db()
+        try:
+            self.refresh_gui()
+        except Exception:
+            pass
+        _aggiorna_albero_cat_avanz(self)
+ 
+        if self.cat_mod_sel.get() in self.categorie:
+            _seleziona_cat_av(self, self.cat_mod_sel.get())
+        self.show_toast(f"Budget aggiornati per {len(scelte)} categori{'a' if len(scelte) == 1 else 'e'}.")
+
+    _ac._popup_suggerisci_tutti(self, self.nb_cat_av, righe, n, applica)
 
 def _fmt_budget_cat(v):
     return _fmt_it(v) if v and v > 0 else "–"

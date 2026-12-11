@@ -227,6 +227,7 @@ SEZIONI = [
 
     ("sistema", "tools_B", "Sistema", [
         ("Impostazioni", [
+            V("Tutorial e configurazione",      "check",         cmd=lambda s: s._avvia_tutorial(da_menu=True), alias=("Configurazione guidata", "Setup iniziale", "Startup", "Assistente configurazione")),
             V("Impostazioni App",               "filtri",        "gestisci_configurazione"),
             V("Personalizza Icone",             "tools",         "apri_personalizza_icone"),
             V("Gamification",                   "badge_novizio", "mostra_dettaglio_gamification"),

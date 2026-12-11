@@ -391,8 +391,8 @@ def registra_tutti_i_moduli(GestioneSpese):
     from moduli.gestisci_promemoria import gestisci_promemoria, avvisi_agenda
     _registra(gestisci_promemoria, avvisi_agenda)
     
-    from moduli.avvia_tutorial import _avvia_tutorial
-    _registra(_avvia_tutorial)
+    from moduli.avvia_tutorial import _avvia_tutorial, configurazione_guidata, _configurazione_guidata_da_proporre
+    _registra(_avvia_tutorial, configurazione_guidata, _configurazione_guidata_da_proporre)
 
     from moduli.quick_add import quick_add
     _registra(quick_add)
