@@ -3,6 +3,7 @@
 
 import os
 import io
+import re
 import json
 import tempfile
 import threading
@@ -165,10 +166,10 @@ def _avvia_tutorial(self, da_menu=False):
         {
             "screenshot": None,
             "titolo": "Vuoi provarla con dati di esempio?",
-            "intro": f"La Modalità Demo apre {NAME} con movimenti, categorie e conti di esempio, in un profilo separato: i tuoi dati non vengono toccati.\n\nPER USCIRE: menu «Sistema» nella barra laterale → «Esci da Modalità Demo».",
+            "intro": f"La Modalità Demo apre {NAME} con movimenti, categorie e conti di esempio, in un profilo separato: i tuoi dati non vengono toccati.\n\nPER USCIRE: premi il pulsante arancione «Esci da Demo» accanto a «Pianifica», in basso a destra.",
             "punti": [
                 "Per attivarla: pulsante qui sotto → conferma (serve internet, l'app si riavvia)",
-                "Per uscire: menu «Sistema» → «Esci da Modalità Demo»",
+                "Per uscire: pulsante arancione «Esci da Demo» accanto a «Pianifica» (oppure menu «Sistema»)",
                 "Oppure scrivi «demo» nella ricerca della barra laterale",
                 "Se chiudi l'app senza uscire, alla riapertura sei ancora in Demo",
             ],
@@ -420,6 +421,7 @@ IMMAGINI_PASSO = {
     "movimenti": [("importa.png", (0.0, 0.04, 0.62, 0.40), "Controlli i movimenti letti e assegni conto e categoria a tutti insieme")],
     "ricorrenze": [("ricorrenze.png", (0.0, 0.41, 0.57, 0.85), "Una ricorrenza: importo, conto, ripetizioni e data di inizio")],
     "budget": [("categorie.png", (0.72, 0.10, 0.99, 0.57), "Budget €/mese e €/anno di ogni categoria")],
+    "riepilogo": [("demo.png", None, "In Modalità Demo compare il pulsante «Esci da Demo» accanto a «Pianifica»")],
 }
 
 
@@ -460,6 +462,8 @@ def _num(testo):
         return 0.0
     if "," in t:
         t = t.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"-?[1-9]\d{0,2}(\.\d{3})+", t):
+        t = t.replace(".", "")
     return float(t)
 
 
@@ -1013,6 +1017,17 @@ def configurazione_guidata(self, passo=None):
             testo(area, "\nPassi saltati: " + ", ".join(da_fare), colore="#E5C07B")
         else:
             testo(area, "\nHai completato tutti i passi.", colore="#98C379")
+
+        if _app.PROFILO_ATTIVO != NOME_PROFILO_DEMO:
+            testo(area, "\nVuoi prima provare l'app con dati di esempio?", size=11)
+            testo(area, "La Modalità Demo apre l'app con movimenti, categorie e conti di esempio, in un profilo "
+                        "separato: i tuoi dati non vengono toccati. Serve internet e l'app si riavvia.")
+            testo(area, "Per uscire dalla Demo premi il pulsante arancione «Esci da Demo» che trovi in basso a destra, "
+                        "accanto a «Pianifica». In alternativa: menu «Sistema» → «Esci da Modalità Demo».")
+            bt_demo = tk.Frame(area, bg=bg)
+            bt_demo.pack(anchor="w", pady=4)
+            btn(bt_demo, "sync", "Avvia in Modalità Demo",
+                lambda: [win.destroy(), self.attiva_modalita_demo()]).pack(side="left")
 
         barra_navigazione("Fine", puo_saltare=False)
 
