@@ -552,6 +552,67 @@ def _aggiorna_btn_registra(self):
     except Exception as ex:
         print(f"[SIDEBAR] registra: {ex}")
 
+def _aggiorna_btn_demo(self, _tentativo=0):
+    try:
+        in_demo = _in_demo(self)
+        f = getattr(self, "_btn_demo_tondo", None)
+        if not in_demo:
+            if f is not None and f.winfo_exists():
+                f.destroy()
+            self._btn_demo_tondo = None
+            return
+        if f is not None and f.winfo_exists():
+            return
+        rif = getattr(self, "btn_spalma_sel", None)
+        if rif is None or not rif.winfo_exists():
+            if _tentativo < 10:
+                self.after(300, lambda: _aggiorna_btn_demo(self, _tentativo + 1))
+            return
+        ARANCIO, BIANCO, HOVER, CHIARO = "#D84315", "#FFFFFF", "#FF7043", "#F4511E"
+        import tkinter.font as tkfont
+        testo = "Esci da Demo"
+        fnt = tkfont.Font(family="Arial", size=8, weight="bold")
+        H = 22
+        W = fnt.measure(testo) + 14
+        cv = tk.Canvas(rif.master, width=W, height=H, bg=self.COLOR_WIDGET_BG,
+                       highlightthickness=0, bd=0, cursor="hand2")
+        cv.create_oval(0, 0, H, H, fill=ARANCIO, outline=ARANCIO, tags="c")
+        cv.create_oval(W - H - 1, 0, W - 1, H, fill=ARANCIO, outline=ARANCIO, tags="c")
+        cv.create_rectangle(H // 2, 0, W - H // 2 - 1, H, fill=ARANCIO, outline=ARANCIO, tags="c")
+        cv.create_text(W // 2, H // 2, text=testo, font=fnt, fill=BIANCO)
+        cv.pack(side="left", padx=(4, 0), after=rif)
+        stato = {"sopra": False, "acceso": True}
+        def _colora(c):
+            cv.itemconfig("c", fill=c, outline=c)
+        def _pulsa():
+            try:
+                if not cv.winfo_exists():
+                    return
+                if not stato["sopra"]:
+                    stato["acceso"] = not stato["acceso"]
+                    _colora(ARANCIO if stato["acceso"] else CHIARO)
+                cv.after(650, _pulsa)
+            except Exception:
+                pass
+        def _enter(e):
+            stato["sopra"] = True
+            _colora(HOVER)
+        def _leave(e):
+            stato["sopra"] = False
+            _colora(ARANCIO)
+            stato["acceso"] = True
+        cv.bind("<Enter>", _enter)
+        cv.bind("<Leave>", _leave)
+        cv.after(650, _pulsa)
+        cv.bind("<Button-1>", lambda e: self.esci_modalita_demo())
+        try:
+            self._add_tt(cv, "Esci dalla Modalità Demo e torna ai tuoi dati")
+        except Exception:
+            pass
+        self._btn_demo_tondo = cv
+    except Exception as ex:
+        print(f"[SIDEBAR] demo: {ex}")
+
 def setup_sidebar(self):
     import __main__ as _app
     self.menu_aperto = None 
@@ -642,9 +703,11 @@ def setup_sidebar(self):
     def _titolo_e_registra(*a, **k):
         r = _titolo_orig(*a, **k)
         _aggiorna_btn_registra(self)
+        _aggiorna_btn_demo(self)
         return r
     self.aggiorna_titolo_finestra = _titolo_e_registra
     self.after(600, lambda: _aggiorna_btn_registra(self))
+    self.after(650, lambda: _aggiorna_btn_demo(self))
 
 def pop_gestione(self):   _apri_sezione(self, "archivio")
 def pop_analisi(self):    _apri_sezione(self, "analisi")
