@@ -3362,6 +3362,7 @@ class GestioneSpese(tk.Tk):
                     "categorie_tipi": categorie_tipi_ordinati,
                     "categorie_classi": {c: v for c, v in getattr(self, "categorie_classi", getattr(self, "db", {}).get("categorie_classi", {})).items() if c in self.categorie},
                     "categorie_conti_risparmio": {c: v for c, v in self._conti_risparmio_cat().items() if c in self.categorie},
+                    "quote_503020": getattr(self, "db", {}).get("quote_503020", {}),
                     "spese": [
                         {"date": d.strftime("%d-%m-%Y"), "entries": [
                             self._entry_a_dict(entry) for entry in sp
@@ -6541,7 +6542,7 @@ def _rb():
         pass
 def _rc():
     try:
-        E_H_B = "8f19c83b0c22115a0f73c2624f6571b4cd9c7981234b61a979dcafc1189460e1"
+        E_H_B = "8cfeeedbc9707cd0cdc6dc9c03efb93849d4e834080705fa29eb97bbf39b9ddf"
         righe = open(__file__, "rb").readlines()
         contenuto = b"".join(r for r in righe if b"E_H_B" not in r)
         _h = hashlib.sha256(contenuto).hexdigest()
