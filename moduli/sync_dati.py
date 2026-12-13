@@ -27,7 +27,7 @@ FILE_SYNC = (
     "studio_magazzino", "portafoglio_db",
 )
 BLOCCHI = (
-    "categorie", "categorie_tipi", "categorie_classi", "categorie_conti_risparmio",
+    "categorie", "categorie_tipi", "categorie_classi", "categorie_conti_risparmio", "quote_503020",
     "ricorrenze", "budget_categorie", "budget_annuale_categorie", "pianificate",
     "fairshare", "memoria_categorie",
 )
@@ -366,6 +366,8 @@ def _blocco_leggi(tk_app, nome):
         return list(tk_app.categorie)
     if nome == "categorie_tipi":
         return dict(tk_app.categorie_tipi)
+    if nome == "quote_503020":
+        return dict((getattr(tk_app, "db", None) or {}).get("quote_503020", {}))
     if nome == "categorie_classi":
         return dict(getattr(tk_app, "categorie_classi", None)
                     or (getattr(tk_app, "db", None) or {}).get("categorie_classi", {}) or {})
@@ -402,6 +404,9 @@ def _blocco_scrivi(tk_app, nome, v):
                 "budget_annuale_categorie": "budget_annuale_categorie",
                 "memoria_categorie": "memoria_descrizioni_categoria"}[nome]
         _sost(getattr(tk_app, attr), v)
+    elif nome == "quote_503020":
+        if db is not None:
+            db["quote_503020"] = dict(v)
     elif nome == "categorie_classi":
         tk_app.categorie_classi = dict(v)
         if isinstance(db, dict):

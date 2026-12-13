@@ -1211,9 +1211,10 @@ def suggerimenti_target(self, movs, n, oggi=None):
                         s[0], s[1]))
         e = _stima(_totali_mensili(movs, "Entrata", None, n, oggi))
         if e:
-            m = round(e[0] * 0.8, 2)
-            out.append(("Da entrate (50/30/20)",
-                        f"80% della mediana delle entrate mensili ({_fmt_it(e[0])} €): il restante 20% resta al risparmio",
+            ris = quote(self)[2][1]
+            m = round(e[0] * (100 - ris) / 100, 2)
+            out.append((f"Da entrate (risparmio {ris}%)",
+                        f"{100 - ris}% della mediana delle entrate mensili ({_fmt_it(e[0])} €): il restante {ris}% resta al risparmio",
                         m, round(m * 12, 2)))
     bm = _budget_dict(getattr(self, "budget_categorie", {}))
     ba = _budget_dict(getattr(self, "budget_annuale_categorie", {}))
@@ -2640,7 +2641,7 @@ def _tab_target(self, tab, vai, conto_var, bt):
     carica_target()
     aggiorna()
 
-QUOTE_503020 = (("Bisogni", 50), ("Desideri", 30), ("Risparmio", 20))
+from moduli.metodo_503020 import quote, testo_target, chiedi_quote
 CLASSI_503020 = ("Bisogni", "Desideri", "Risparmio")
 SERIE_503020 = (("Bisogni", "accent"), ("Desideri", "orange"), ("Risparmio", "green"))
 COLS_503020 = [("Mese", "Periodo", 100, "w", True), ("Entrate", "Entrate (€)", 90, "e", False),
@@ -2680,11 +2681,11 @@ def _calcola_503020_periodi(self, movs, classi_cat, anno, futuri, oggi, unico=Fa
         out[k] = {"n": r["n"], "entrate": entrate, "classi": classi, "na": na}
     return out
 
-def _esito_503020(r):
+def _esito_503020(self, r):
     if not r or r["entrate"] <= 0:
         return None, None
     perc, ok = {}, {}
-    for nome, quota in QUOTE_503020:
+    for nome, quota in quote(self):
         p = r["classi"][nome] / r["entrate"] * 100
         perc[nome] = p
         ok[nome] = p >= quota if nome == "Risparmio" else p <= quota
@@ -2746,7 +2747,7 @@ def _tab_503020(self, tab, vai, conto_var, bt):
         def celle(nome_periodo, r):
             if not r:
                 return (nome_periodo, "0,00", "0,00", "—", "0,00", "—", "0,00", "—", "0,00")
-            perc, _ok = _esito_503020(r)
+            perc, _ok = _esito_503020(self, r)
             p = lambda n: _fmt_pct(perc[n]) if perc else "—"
             return (nome_periodo, _fmt_it(r["entrate"]),
                     _fmt_it(r["classi"]["Bisogni"]), p("Bisogni"),
@@ -2758,7 +2759,7 @@ def _tab_503020(self, tab, vai, conto_var, bt):
         for k in chiavi:
             r = gruppi.get(k)
             nome_p = MESI[k - 1] if anno is not None else str(k)
-            perc, ok = _esito_503020(r)
+            perc, ok = _esito_503020(self, r)
             if anno is not None and datetime.date(anno, k, 1) > oggi:
                 tag = "futuro"
             elif ok is None:
@@ -2778,9 +2779,9 @@ def _tab_503020(self, tab, vai, conto_var, bt):
         na_tot = tot["na"] if tot else {}
         stato["intest"] = [f"Metodo 50/30/20 – {etich}{sc}{suff_c}"]
         stato["footer"] = [list(celle(f"Totale {etich}" if anno is not None else "Totale", tot))] if tot else []
-        stato["extra"] = ["Target: Bisogni ≤ 50% · Desideri ≤ 30% · Risparmio ≥ 20% delle entrate nette",
+        stato["extra"] = [f"Target: {testo_target(self)} delle entrate nette",
                           "Importi netti per categoria (uscite − entrate); Risparmio = categorie con classe Risparmio"]
-        info = f"Metodo 50/30/20 – {etich}{sc}{suff_c}"
+        info = f"Metodo 50/30/20 – {etich}{sc}{suff_c}  ·  Impostato: {testo_target(self)}"
         if tot and tot["entrate"] > 0:
             info += f"  ·  Entrate nette: {_fmt_it(tot['entrate'])} €"
             if con_entrate:
@@ -2797,15 +2798,19 @@ def _tab_503020(self, tab, vai, conto_var, bt):
             stato["extra"].append(testo)
         else:
             lbl_na.config(text="")
-        bt.imposta(7, None, None)
+        if tot:
+            usc = tot["classi"]["Bisogni"] + tot["classi"]["Desideri"] + sum(tot["na"].values())
+            bt.imposta(7, tot["entrate"], usc)
+        else:
+            bt.imposta(7, None, None)
 
         righe, dett, evid = [], [], {}
         serie_f = [(n, c) for n, c in SERIE_503020 if not filtra_c or n == classe_f]
         nomi_f = [n for n, _ in serie_f]
         for i, k in enumerate(chiavi):
             r = gruppi.get(k)
-            perc, ok = _esito_503020(r)
-            righe.append((MESI[k - 1] if anno is not None else str(k),
+            perc, ok = _esito_503020(self, r)
+            righe.append((MESI[k - 1][:3] if anno is not None else str(k),
                           [max(0.0, perc[n]) if perc else 0.0 for n in nomi_f]))
             if perc:
                 for j, n in enumerate(nomi_f):
@@ -2867,6 +2872,7 @@ def _tab_503020(self, tab, vai, conto_var, bt):
         classe_var.set("Tutte")
         conto_var.set(HOUSEHOLD_LABEL)
 
+    _btn(self, barra, "filtri", "Percentuali", lambda: chiedi_quote(self, aggiorna, tab.winfo_toplevel()))
     _btn(self, barra, "salva", "Esporta", lambda: _esporta(self, tree, "Analisi_503020", EXP_503020, stato))
     _btn(self, barra, "reset", "Reset campi", reset)
     bt.registra_reset(7, reset)

@@ -3,10 +3,127 @@
 
 import datetime
 import tkinter as tk
+from tkinter import ttk
 
 import __main__ as _app
 
-QUOTE = (("Bisogni", 50), ("Desideri", 30), ("Risparmio", 20))
+NOMI = ("Bisogni", "Desideri", "Risparmio")
+STANDARD = (50, 30, 20)
+
+def _valide(v):
+    return len(v) == 3 and all(0 <= x <= 100 for x in v) and sum(v) == 100
+
+def quote(app):
+    try:
+        d = app.db["quote_503020"]
+        v = [int(d[n]) for n in NOMI]
+        if _valide(v):
+            return tuple(zip(NOMI, v))
+    except (AttributeError, KeyError, ValueError, TypeError):
+        pass
+    return tuple(zip(NOMI, STANDARD))
+
+def salva_quote(app, valori):
+    if not _valide(valori):
+        raise ValueError("Le tre percentuali devono sommare 100")
+    app.db["quote_503020"] = dict(zip(NOMI, valori))
+    app.save_db()
+
+def testo_target(app):
+    b, d, r = (v for _n, v in quote(app))
+    return f"Bisogni \u2264 {b}% \u00b7 Desideri \u2264 {d}% \u00b7 Risparmio \u2265 {r}%"
+
+def proponi_quote(app, n_mesi=6, passo=2):
+    oggi = datetime.date.today()
+    anno, mese = oggi.year, oggi.month
+    tot_e = tot_b = tot_s = tot_na = 0.0
+    usati = 0
+    for _i in range(n_mesi):
+        mese -= 1
+        if mese == 0:
+            anno, mese = anno - 1, 12
+        entrate, classi, _na = _calcola_503020(app, anno, mese)
+        if entrate <= 0:
+            continue
+        usati += 1
+        tot_e += entrate
+        tot_b += classi["Bisogni"]
+        tot_s += classi["Desideri"] + classi[""]
+        tot_na += classi[""]
+    if not usati:
+        return None
+    b = min(100, max(0, round(tot_b / tot_e * 100)))
+    d = max(0, round(tot_s / tot_e * 100))
+    ora = max(0, 100 - b - d)
+    r = min(100, ora + passo)
+    b = min(b, 100 - r)
+    nota = f"Media di {usati} mesi: oggi ti restano circa {ora}%"
+    if tot_na > 0:
+        nota += f"\nSpese senza classe contate nei Desideri: {tot_na / tot_e * 100:.0f}%"
+    return (b, 100 - b - r, r), nota
+
+def chiedi_quote(app, dopo=None, parent=None):
+    bg, fg = app.COLOR_TOPLEVEL, app.TEXT_COLOR
+    t = tk.Toplevel(app, bg=bg)
+    t.title("Percentuali del metodo")
+    t.resizable(False, False)
+    t.transient(parent or app.winfo_toplevel())
+    f = tk.Frame(t, bg=bg, padx=14, pady=12)
+    f.pack(fill=tk.BOTH, expand=True)
+
+    def etichetta(testo, **kw):
+        return tk.Label(f, text=testo, bg=bg, fg=fg, **kw)
+
+    campi = []
+    for i, (nome, val) in enumerate(quote(app)):
+        etichetta(f"{nome} %").grid(row=i, column=0, sticky="w", pady=3)
+        var = tk.StringVar(value=str(val))
+        ttk.Combobox(f, values=[str(x) for x in range(101)], textvariable=var, width=6,
+                     state="readonly", style="Border.TCombobox").grid(row=i, column=1, padx=8)
+        campi.append(var)
+    errore = etichetta("")
+    errore.grid(row=3, column=0, columnspan=2)
+
+    def conferma():
+        try:
+            salva_quote(app, [int(c.get()) for c in campi])
+        except (ValueError, OSError):
+            errore.config(text="La somma deve fare 100")
+            return
+        t.destroy()
+        app.aggiorna_barre_503020()
+        if dopo:
+            dopo()
+
+    def standard():
+        for c, v in zip(campi, STANDARD):
+            c.set(str(v))
+
+    def automatico():
+        p = proponi_quote(app)
+        if not p:
+            errore.config(text="Nessuna entrata negli ultimi 6 mesi")
+            return
+        for c, v in zip(campi, p[0]):
+            c.set(str(v))
+        errore.config(text=p[1])
+
+    def label_tasto(parent, ico, testo, cmd):
+        img = app.icone_gui.get(ico)
+        b = tk.Label(parent, compound="left", image=img, text=f" {testo}",
+                     background=app.COLOR_WIDGET_BG, foreground=fg,
+                     cursor="hand2", padx=12, pady=6, font=("Arial", 9, "bold"))
+        b.image = img
+        b.pack(side=tk.LEFT, padx=4)
+        b.bind("<Button-1>", lambda e: cmd())
+
+    riga = tk.Frame(f, bg=bg)
+    riga.grid(row=4, column=0, columnspan=2, pady=(10, 0))
+    label_tasto(riga, "filtri", "Calcola dalle mie spese", automatico)
+    label_tasto(riga, "reset", "50/30/20", standard)
+    label_tasto(riga, "salva", "Salva", conferma)
+    t.wait_visibility()
+    t.grab_set()
 MESI = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno",
         "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"]
 
@@ -124,7 +241,7 @@ def _disegna_barra(self, chiave):
     st["segs"] = []
     cv.create_rectangle(1, 1, w, ALTEZZA_BARRA + 1, fill=self.COLOR_WIDGET_BG, outline=self.TEXT_COLOR, width=1)
     x = 1.0
-    for nome, quota in QUOTE:
+    for nome, quota in quote(self):
         pct = max(0.0, classi[nome]) / entrate * 100
         wseg = (w - 1) * min(pct, 100 - (x - 1) / (w - 1) * 100) / 100
         if wseg > 0:
@@ -133,12 +250,13 @@ def _disegna_barra(self, chiave):
                                 outline="" if ok else self.COLOR_RED, width=1)
             st["segs"].append((x, x + wseg, nome))
         x += wseg
-    for t in (50, 80):
+    b, d = quote(self)[0][1], quote(self)[1][1]
+    for t in (b, b + d):
         xt = 1 + (w - 1) * t / 100
         cv.create_line(xt, 0, xt, ALTEZZA_BARRA + 2, fill=self.TEXT_COLOR, width=1)
 
-def _testo_segmento(nome, entrate, classi, periodo):
-    quota = dict(QUOTE)[nome]
+def _testo_segmento(app, nome, entrate, classi, periodo):
+    quota = dict(quote(app))[nome]
     segno = "\u2265" if nome == "Risparmio" else "\u2264"
     valore = classi[nome]
     pct = max(0.0, valore) / entrate * 100 if entrate > 0 else 0.0
@@ -153,7 +271,7 @@ def _testo_segmento(nome, entrate, classi, periodo):
     ]
     w = max(len(k) for k, _ in righe)
     testo = "\n".join(f"{k.ljust(w)}  {v}" for k, v in righe)
-    titolo = "Metodo 50/30/20: come ripartisci le entrate\n(Bisogni 50% \u00b7 Desideri 30% \u00b7 Risparmio 20%)"
+    titolo = f"Metodo 50/30/20: come ripartisci le entrate\n({testo_target(app)})"
     return titolo + "\n\n" + testo + "\nDoppio click per aprire il dettaglio"
 
 def _hover_barra(self, chiave, event):
@@ -177,7 +295,7 @@ def _hover_barra(self, chiave, event):
         st["tip"] = (t, lbl)
     t, lbl = st["tip"]
     if st["corrente"] != nome:
-        lbl.config(text=_testo_segmento(nome, entrate, classi, periodo))
+        lbl.config(text=_testo_segmento(self, nome, entrate, classi, periodo))
         st["corrente"] = nome
     t.wm_geometry(f"+{event.x_root + 12}+{event.y_root + 16}")
 

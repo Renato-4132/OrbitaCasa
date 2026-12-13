@@ -307,8 +307,8 @@ def mostra_categorie_popup(self):
         widget.bind("<Button-1>", _chiudi, add="+")
         widget.bind("<Destroy>", _chiudi, add="+")
     _tt_cat(self.cb_classe_cat,
-            "Classe 50/30/20 della categoria: Bisogni (max 50%), Desideri (max 30%), "
-            "Risparmio (min 20%). Decide in quale gruppo contano le uscite di questa categoria nel Metodo 50/30/20.")
+            "Classe 50/30/20 della categoria: Bisogni, Desideri o "
+            "Risparmio. Decide in quale gruppo contano le uscite di questa categoria nel Metodo 50/30/20.")
     _tt_cat(self.cb_conto_risp_cat,
             "Attivo solo con classe Risparmio. Ogni uscita in questa categoria, registrata con un conto "
             "(es. Luca), diventa un trasferimento da quel conto al conto risparmio scelto qui. "
@@ -1470,8 +1470,8 @@ def apri_gestione_categorie(self, event=None, tab=None):
     self.classe_categoria.trace_add("write", _stato_conto)
     _stato_conto()
     _tt_cat(self.ed_cb_classe,
-            "Classe 50/30/20 della categoria: Bisogni (max 50%), Desideri (max 30%), "
-            "Risparmio (min 20%). Decide in quale gruppo contano le uscite di questa categoria nel Metodo 50/30/20.")
+            "Classe 50/30/20 della categoria: Bisogni, Desideri o "
+            "Risparmio. Decide in quale gruppo contano le uscite di questa categoria nel Metodo 50/30/20.")
     _tt_cat(self.ed_cb_conto,
             "Attivo solo con classe Risparmio. Ogni uscita in questa categoria, registrata con un conto "
             "(es. Luca), diventa un trasferimento da quel conto al conto risparmio scelto qui. "
