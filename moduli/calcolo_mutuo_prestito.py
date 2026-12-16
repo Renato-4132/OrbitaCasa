@@ -2006,7 +2006,7 @@ def calcolo_mutuo_prestito(self):
                     f"{_fmt_it(rs['tasso'], '>15,.2f')} | {_fmt_it(rs['spese'], '>17,.2f')} | {_fmt_it(rs['capitale_max'], '>21,.2f')}\n"
                 )
                 if rs.get('rate_in_corso', 0) > 0:
-                    contenuto_testo += f"Rate dei finanziamenti in corso già detratte: {_fmt_it(rs['rate_in_corso'])} € al mese (rata libera {_fmt_it(rs['rata_disp'] - rs['rate_in_corso'])} €)\n"
+                    contenuto_testo += f"Rate dei finanziamenti in corso: {_fmt_it(rs['rate_in_corso'])} € al mese + nuova rata {_fmt_it(rs['rata_disp'])} € = totale {_fmt_it(rs['rate_in_corso'] + rs['rata_disp'])} € al mese\n"
                 contenuto_testo += linea + "\n"
                 contenuto_testo += f"{'Periodo':<30} | {'Rata (€)':>12} | {'Cap. (€)':>12} | {'Int. (€)':>12} | {'Residuo (€)':>15}\n"
                 contenuto_testo += linea + "\n"
@@ -2716,15 +2716,98 @@ def calcolo_mutuo_prestito(self):
     ttk.Label(rs_input_frame, text="Spese Mensili incluse nella rata (€):").grid(row=1, column=0, padx=5, sticky="w")
     ent_rs_spese = ttk.Entry(rs_input_frame, width=12); ent_rs_spese.grid(row=1, column=1, padx=5, pady=2)
     var_rs_detrai = tk.BooleanVar(value=True)
-    ttk.Checkbutton(rs_input_frame, text="Detrai le rate dei miei finanziamenti in corso", variable=var_rs_detrai).grid(row=1, column=2, columnspan=4, padx=5, sticky="w")
+    ttk.Checkbutton(rs_input_frame, text="Somma le rate dei miei finanziamenti in corso", variable=var_rs_detrai).grid(row=1, column=2, columnspan=4, padx=5, sticky="w")
+    ttk.Label(rs_input_frame, text="Entrate Nette Mensili (€):").grid(row=2, column=0, padx=5, sticky="w")
+    ent_rs_entrate = ttk.Entry(rs_input_frame, width=12); ent_rs_entrate.grid(row=2, column=1, padx=5, pady=2)
+    ttk.Label(rs_input_frame, text="Spese Fisse Mensili (€):").grid(row=2, column=2, padx=5, sticky="w")
+    ent_rs_spese_fisse = ttk.Entry(rs_input_frame, width=12); ent_rs_spese_fisse.grid(row=2, column=3, padx=5, pady=2)
+    
+    _rs_rata_manuale = [False]
+
+    def _rs_num(testo):
+        t = str(testo).replace("€", "").replace(" ", "").strip()
+        if not t:
+            return 0.0
+        if "," in t:
+            t = t.replace(".", "").replace(",", ".")
+        elif len(t) > 4 and t.replace(".", "").isdigit() and all(len(x) == 3 for x in t.split(".")[1:]):
+            t = t.replace(".", "")
+        return float(t)
+
+    def _rs_precompila_rata(forza=False):
+        if _rs_rata_manuale[0] and not forza:
+            return
+        try:
+            ent = _rs_num(ent_rs_entrate.get())
+        except ValueError:
+            ent = 0.0
+        try:
+            spese = _rs_num(ent_rs_spese_fisse.get())
+        except ValueError:
+            spese = 0.0
+        diff = max(0.0, ent - spese)
+        ent_rs_rata.delete(0, tk.END)
+        ent_rs_rata.insert(0, _fmt_it(diff))
+
+    def _rs_segna_manuale(e=None):
+        if e and e.keysym in ("Tab", "Shift_L", "Shift_R", "Return", "KP_Enter", "Escape"):
+            return
+        _rs_rata_manuale[0] = True
+
+    ent_rs_rata.bind("<KeyPress>", _rs_segna_manuale, add="+")
+    def _rs_aggiorna_margine(event=None):
+        try:
+            ent = _rs_num(ent_rs_entrate.get())
+        except ValueError:
+            ent = 0.0
+        try:
+            spese_f = _rs_num(ent_rs_spese_fisse.get())
+        except ValueError:
+            spese_f = 0.0
+        try:
+            rata_in = _rs_num(ent_rs_rata.get())
+        except ValueError:
+            rata_in = 0.0
+        marg = ent - spese_f
+        testo = f"Margine mese rimanente: {_fmt_it(marg)} €"
+        if rata_in > 0:
+            testo += f"   ·   dopo la rata di {_fmt_it(rata_in)} €: {_fmt_it(marg - rata_in)} €"
+        lbl_rs_verdetto.config(
+            text=testo,
+            foreground=("red" if marg <= 0 or marg - rata_in < 0 else self.TEXT_COLOR)
+        )
+        return marg
+
+    _rs_var_entrate = tk.StringVar(master=ent_rs_entrate)
+    _rs_var_spese_f = tk.StringVar(master=ent_rs_spese_fisse)
+    _rs_var_rata = tk.StringVar(master=ent_rs_rata)
+    ent_rs_entrate.config(textvariable=_rs_var_entrate)
+    ent_rs_spese_fisse.config(textvariable=_rs_var_spese_f)
+    ent_rs_rata.config(textvariable=_rs_var_rata)
+    ent_rs_entrate._rs_var = _rs_var_entrate
+    ent_rs_spese_fisse._rs_var = _rs_var_spese_f
+    ent_rs_rata._rs_var = _rs_var_rata
+
+    def _rs_su_cambio_margine(*_):
+        _rs_precompila_rata(False)
+        _rs_aggiorna_margine()
+
+    _rs_var_entrate.trace_add("write", _rs_su_cambio_margine)
+    _rs_var_spese_f.trace_add("write", _rs_su_cambio_margine)
+    _rs_var_rata.trace_add("write", lambda *_: _rs_aggiorna_margine())
+    var_rs_detrai.trace_add("write", lambda *_: _rs_aggiorna_margine())
+        
+    ttk.Label(rs_input_frame, text="(precompilate dallo storico)", foreground="gray").grid(row=2, column=4, columnspan=2, padx=5, sticky="w")
     img_rs_calcola = self.icone_gui.get("aggiungi")
     btn_rs_calcola = ttk.Label(rs_input_frame, compound="left", image=img_rs_calcola, text=" Calcola Capitale Massimo" if img_rs_calcola else "🏠 Calcola Capitale Massimo", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
-    btn_rs_calcola.grid(row=2, column=0, columnspan=4, pady=10)
+    btn_rs_calcola.grid(row=3, column=0, columnspan=4, pady=10)
     img_rs_reset = self.icone_gui.get("cancella")
     btn_rs_reset = ttk.Label(rs_input_frame, compound="left", image=img_rs_reset, text=" Reset" if img_rs_reset else "🔄 Reset", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
-    btn_rs_reset.grid(row=2, column=4, columnspan=2, pady=10, padx=2)
+    btn_rs_reset.grid(row=3, column=4, columnspan=2, pady=10, padx=2)
     lbl_rs_risultato = ttk.Label(rata_sost_frame, text="Inserisci i dati e calcola", style="Verde.TLabel")
     lbl_rs_risultato.pack(pady=5)
+    lbl_rs_verdetto = ttk.Label(rata_sost_frame, text="", font=("Arial", 10, "bold"))
+    lbl_rs_verdetto.pack(pady=(0, 5))
     lbl_rs_dettaglio = ttk.Label(rata_sost_frame, text="", font=("Arial", 9, "bold"))
     lbl_rs_dettaglio.pack(pady=(0,5), fill=tk.X)
     tree_rs_frame = ttk.Frame(rata_sost_frame)
@@ -2739,12 +2822,33 @@ def calcolo_mutuo_prestito(self):
     tree_rs_piano.configure(yscrollcommand=sb_rs.set)
     def calcola_rata_sostenibile():
         try:
-            rata_disp = float(ent_rs_rata.get().replace(",", ".").strip() or 0)
+            rata_disp = _rs_num(ent_rs_rata.get())
             anni_rs   = int(ent_rs_anni.get().replace(",", ".").strip() or 0)
             tasso_rs  = float(ent_rs_tasso.get().replace(",", ".").strip() or 0)
             spese_rs  = float(ent_rs_spese.get().replace(",", ".").strip() or 0)
+            entrate_rs = _rs_num(ent_rs_entrate.get())
+            spese_fisse_rs = _rs_num(ent_rs_spese_fisse.get())
+            margine_mese = entrate_rs - spese_fisse_rs
+            _rs_aggiorna_margine()
+
+            def _rs_blocca(msg_label, msg_avviso):
+                self.rata_sostenibile_risultato = None
+                for row in tree_rs_piano.get_children():
+                    tree_rs_piano.delete(row)
+                lbl_rs_dettaglio.config(text="")
+                lbl_rs_risultato.config(text=msg_label)
+                self.show_custom_warning("Non si può fare", msg_avviso)
+
+            if margine_mese <= 0:
+                _rs_blocca("Non si può fare: il margine mensile è zero o negativo.",
+                           "Non si può fare: entrate meno spese fisse è 0 € o inferiore.")
+                return
             if rata_disp <= 0 or anni_rs <= 0 or tasso_rs < 0:
                 self.show_custom_warning("Attenzione", "Rata, durata e tasso devono essere valori positivi.")
+                return
+            if rata_disp > margine_mese:
+                _rs_blocca("Non si può fare: la rata supera il margine mensile.",
+                           f"La rata inserita ({_fmt_it(rata_disp)} €) supera il margine mese rimanente ({_fmt_it(margine_mese)} €).")
                 return
             rate_in_corso = 0.0
             if var_rs_detrai.get():
@@ -2752,12 +2856,10 @@ def calcolo_mutuo_prestito(self):
                     rate_in_corso = float(_fin_elenco(self)["totali"]["rata_mensile"] or 0.0)
                 except Exception:
                     rate_in_corso = 0.0
-            rata_capitale = rata_disp - rate_in_corso - spese_rs
+            rata_capitale = rata_disp - spese_rs
             if rata_capitale <= 0:
-                if rate_in_corso > 0:
-                    self.show_custom_warning("Attenzione", f"Le rate dei tuoi finanziamenti in corso ({_fmt_it(rate_in_corso)} € al mese) e le spese assorbono tutta la rata sostenibile.")
-                else:
-                    self.show_custom_warning("Attenzione", "La rata sostenibile deve essere maggiore delle spese mensili.")
+                _rs_blocca("Non si può fare: la rata non è sostenibile.",
+                           "Non si può fare: la rata non copre le spese mensili incluse.")
                 return
             mesi_rs = anni_rs * 12
             tasso_mensile_rs = tasso_rs / 100 / 12
@@ -2765,10 +2867,15 @@ def calcolo_mutuo_prestito(self):
                 capitale_max = rata_capitale * (1 - (1 + tasso_mensile_rs) ** -mesi_rs) / tasso_mensile_rs
             else:
                 capitale_max = rata_capitale * mesi_rs
+            if capitale_max > 300000:
+                self.show_custom_warning(
+                    "Soglia superata",
+                    f"Il capitale calcolato ({_fmt_it(capitale_max)} €) supera i 300.000 €."
+                )
             lbl_rs_risultato.config(
                 text=f"💰 Capitale Massimo Finanziabile: {_fmt_it(capitale_max)} €   "
                      f"(rata {_fmt_it(rata_disp)} € su {anni_rs} anni al {_fmt_it(tasso_rs)} %)"
-                     + (f"   -   già in corso: {_fmt_it(rate_in_corso)} € al mese, rata libera {_fmt_it(rata_disp - rate_in_corso)} €" if rate_in_corso > 0 else "")
+                     + (f"   -   rate in corso {_fmt_it(rate_in_corso)} € + nuova rata {_fmt_it(rata_disp)} € = totale {_fmt_it(rate_in_corso + rata_disp)} € al mese" if rate_in_corso > 0 else "")
             )
             popola_piano(tree_rs_piano, capitale_max, anni_rs, mesi_rs, rata_capitale,
                          spese_rs, tasso_mensile_rs, lbl_rs_dettaglio)
@@ -2788,6 +2895,9 @@ def calcolo_mutuo_prestito(self):
         ent_rs_anni.delete(0, tk.END)
         ent_rs_tasso.delete(0, tk.END)
         ent_rs_spese.delete(0, tk.END)
+        _rs_rata_manuale[0] = False
+        _rs_precompila_rata(forza=True)
+        _rs_aggiorna_margine()
         var_rs_detrai.set(True)
         for row in tree_rs_piano.get_children():
             tree_rs_piano.delete(row)
@@ -2990,7 +3100,10 @@ def calcolo_mutuo_prestito(self):
     sost_entrate_media, sost_spese_media = _sost_medie_mensili_da_storico()
     sost_entrate_default = str(int(round(sost_entrate_media))) if sost_entrate_media > 0 else "2400"
     sost_spese_default = str(int(round(sost_spese_media))) if sost_spese_media > 0 else "1100"
-
+    ent_rs_entrate.insert(0, sost_entrate_default)
+    ent_rs_spese_fisse.insert(0, sost_spese_default)
+    _rs_precompila_rata(forza=True)
+    _rs_aggiorna_margine()
     sost_frame = ttk.Frame(notebook, padding=10)
     img_tab_sost = self.icone_gui.get("home")
     idx_sost_insert = notebook.index(killer_frame)
@@ -3433,8 +3546,8 @@ def calcolo_mutuo_prestito(self):
         if stress_on:
             if not (0 <= stress_delta <= 20):
                 errori.append("il rialzo tassi stimato deve essere tra 0 e 20 punti percentuali")
-            if not (1 <= stress_anno <= anni):
-                errori.append("l'anno di partenza del rialzo tassi deve rientrare nella durata del piano")
+            if not (1 <= stress_anno < anni):
+                errori.append("l'anno di partenza del rialzo tassi deve cadere prima della fine del piano")
         if errori:
             self.show_custom_warning("Valori non validi", "Correggi i seguenti campi:\n- " + "\n- ".join(errori))
             return
