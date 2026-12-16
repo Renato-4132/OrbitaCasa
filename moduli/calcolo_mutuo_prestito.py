@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog
 
 from moduli.modello_spesa import campo
+from moduli.tooltip_legenda import esegui_disegno_ricco
 
 def _fmt_it(v, spec=",.2f"):
     s = format(v, spec)
@@ -53,6 +54,46 @@ def _iso_a_it(iso):
     except Exception:
         return str(iso or "")
 
+def _durata_it(mesi, con_mesi=True):
+    mesi = int(mesi)
+    if mesi < 12:
+        return f"{mesi} mesi" if mesi != 1 else "1 mese"
+    a, m = divmod(mesi, 12)
+    t = f"{a} anni" if a != 1 else "1 anno"
+    if m:
+        t += f" e {m} mesi" if m != 1 else " e 1 mese"
+    if con_mesi and m == 0:
+        t += f" ({mesi} mesi)"
+    return t
+
+def _parse_durata_mesi(testo):
+    t = str(testo or "").strip().lower().replace(",", ".").replace(" ", "")
+    unita = "anni"
+    for suf, un in (("mesi", "mesi"), ("mese", "mesi"), ("m", "mesi"), ("anni", "anni"), ("anno", "anni"), ("a", "anni")):
+        if t.endswith(suf):
+            t, unita = t[:-len(suf)], un
+            break
+    v = float(t)
+    mesi = int(round(v if unita == "mesi" else v * 12))
+    if mesi < 1:
+        raise ValueError("durata")
+    return mesi
+
+def _taeg(netto, pagamento, mesi):
+    if netto <= 0 or pagamento <= 0 or mesi <= 0:
+        return None
+    if pagamento * mesi <= netto:
+        return 0.0
+    lo, hi = 0.0, 1.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        pv = pagamento * (1 - (1 + mid) ** -mesi) / mid
+        if pv > netto:
+            lo = mid
+        else:
+            hi = mid
+    return ((1 + (lo + hi) / 2) ** 12 - 1) * 100
+
 ETICHETTE_VAR = {
     "extra": "Versamento extra (€)",
     "durata": "Nuova durata residua (mesi)",
@@ -85,7 +126,124 @@ def _disegna_avanzamento(cv, pct, colore, sfondo, testo):
         cv.create_rectangle(1, 1, max(3, 1 + (w - 3) * p / 100), h - 2, fill=colore, outline="")
     cv.create_text(w / 2, h / 2, text=f"{_it(p, 1)} %", fill=testo, font=("Arial", 9, "bold"))
 
-def _disegna_proiezione(cv, serie, colore, testo, titolo):
+def _contenuto_proiezione(serie, i, titolo, dettagli):
+    x, iniziale = serie[i], serie[0]["residuo"] or 1.0
+    res = x["residuo"]
+    quota = lambda v: min(max(v / iniziale, 0.0), 1.0)
+    el = [("titolo", titolo), ("titolo", "Oggi" if i == 0 else f"Anno {x['anno_solare']} (tra {i} ann{'o' if i == 1 else 'i'})"),
+          ("sep",),
+          ("riga", " ", "Debito residuo", [f"{_it(res)} €"], quota(res), None),
+          ("riga", " ", "Rimborsato da oggi", [f"{_it(serie[0]['residuo'] - res)} €"], quota(serie[0]["residuo"] - res), ["ok"]),
+          ("riga", " ", "Quota rimborsata", [f"{_it((1 - res / iniziale) * 100, 1)} %"], None, None)]
+    if i > 0:
+        el += [("sep",), ("nota", "Nei 12 mesi precedenti"),
+               ("riga", " ", "Rate pagate", [f"{_it(x['rata'])} €"], None, None),
+               ("riga", " ", "di cui capitale", [f"{_it(x['cap'])} €"], None, ["ok"]),
+               ("riga", " ", "di cui interessi", [f"{_it(x['int'])} €"], None, ["ko"]),
+               ("riga", " ", "Media al mese", [f"{_it(x['rata'] / 12)} €"], None, None),
+               ("sep",),
+               ("riga", " ", "Interessi da oggi", [f"{_it(sum(a['int'] for a in serie[1:i + 1]))} €"], None, ["ko"]),
+               ("riga", " ", "Ancora da pagare", [f"{_it(sum(a['int'] for a in serie[i + 1:]))} €"], None, None),
+               ("nota", "(«ancora da pagare» = interessi successivi)")]
+    presenti = [(nome, s[i]["residuo"] if i < len(s) else 0.0) for nome, s in dettagli]
+    if len(presenti) > 1:
+        el += [("sep",), ("nota", "Residuo per finanziamento")]
+        el += [("riga", " ", nome, [f"{_it(v)} €"], quota(v), None) for nome, v in presenti]
+    return {"elementi": el, "barra": "ko"}
+
+def _contenuto_confronto(risultati, i, tipo):
+    r = risultati[i]
+    validi = [k for k, x in enumerate(risultati) if x]
+    base = validi[0]
+    chiave = "rata_mensile_totale" if tipo == "rata" else "costo_totale"
+    migliore = min(validi, key=lambda k: risultati[k][chiave])
+    eur = lambda v: f"{_it(v)} €"
+    pct = lambda v, tot: f"{_it(v / tot * 100, 1)} %" if tot > 0 else "-"
+
+    def riga(etichetta, *valori, colori=None, frac=None, colore=None, simbolo=" "):
+        return ("riga", simbolo, etichetta, list(valori), frac, colori, colore)
+
+    def diff(v):
+        if abs(v) < 0.005:
+            return "=", None
+        return ("+" if v > 0 else "-") + eur(abs(v)), ("ko" if v > 0 else "ok")
+
+    mesi, extra, costi = r["mesi"], r["ammortamento_extra"], r["costi_iniziali"]
+    t = r["tasso_mensile"]
+    finanziato = max(r["capitale"] - extra, 0.0)
+    spese_tot = r["spese_mensili"] * mesi
+    totale, interessi = r["costo_totale"], r["interessi_totali"]
+
+    el = [("titolo", f"Simulazione {i + 1} - {'Rata mensile' if tipo == 'rata' else 'Costo totale'}"), ("sep",),
+          riga("Capitale richiesto", eur(r["capitale"]))]
+    if extra > 0:
+        el += [riga("Ammortamento extra", eur(extra)), riga("Capitale a rate", eur(finanziato))]
+    el.append(riga("Tasso annuo (TAN)", f"{_it(r['tasso_annuo'])} %"))
+    if r.get("taeg") is not None:
+        el.append(riga("TAEG indicativo", f"{_it(r['taeg'])} %"))
+    if mesi:
+        oggi = datetime.date.today()
+        anno_fine = oggi.year + (oggi.month + mesi - 1) // 12
+        el += [riga("Durata", _durata_it(mesi, False)), riga("Numero di rate", str(mesi)),
+               riga("Ultima rata", f"{(oggi.month + mesi - 1) % 12 + 1:02d}-{anno_fine}")]
+    else:
+        el.append(("nota", "Estinto subito con l'ammortamento extra: nessuna rata"))
+
+    if tipo == "rata":
+        if mesi:
+            rata = r["rata_base"]
+            int_prima = finanziato * t
+            int_ultima = rata - rata / (1 + t)
+            el += [("sep",), ("nota", "Composizione della rata"),
+                   riga("Capitale + interessi", eur(rata)),
+                   riga("Spese di incasso", eur(r["spese_mensili"])),
+                   riga("Rata totale", eur(r["rata_mensile_totale"])),
+                   ("sep",), ("nota", "Come cambia nel tempo       1ª / ultima"),
+                   riga("Quota capitale", eur(rata - int_prima), eur(rata - int_ultima), colori=["ok", "ok"]),
+                   riga("Quota interessi", eur(int_prima), eur(int_ultima), colori=["ko", "ko"]),
+                   riga("Peso degli interessi", pct(int_prima, rata), pct(int_ultima, rata)),
+                   ("sep",), riga("Esborso in 12 mesi" if mesi >= 12 else "Esborso totale rate",
+                                  eur(r["rata_mensile_totale"] * min(mesi, 12)))]
+    else:
+        parti = [("Capitale", r["capitale"], "#42A5F5", None), ("Interessi", interessi, "#FFA726", "ko"),
+                 ("Spese di incasso", spese_tot, "#9E9E9E", None), ("Costi iniziali", costi, "#9E9E9E", None)]
+        el += [("sep",), ("nota", "Composizione del costo      importo / peso")]
+        if totale > 0:
+            el.append(("composizione", [(v, c) for _n, v, c, _k in parti if v > 0]))
+        el += [riga(n, eur(v), pct(v, totale), colori=[k, k], colore=c,
+                    frac=v / totale if totale > 0 else 0.0) for n, v, c, k in parti]
+        el += [riga("Costo totale", eur(totale), pct(totale, totale)),
+               ("sep",), riga("Oltre al capitale", eur(totale - r["capitale"]), colori=["ko"])]
+        if r["capitale"] > 0:
+            el.append(riga("Per ogni euro ricevuto", f"{_it(totale / r['capitale'])} €"))
+        if mesi:
+            el.append(riga("Interessi medi al mese", eur(interessi / mesi)))
+
+    if len(validi) > 1:
+        rif = risultati[base]
+        if i != base:
+            el += [("sep",), ("nota", f"Differenza rispetto alla Simulazione {base + 1}")]
+            for nome, k in (("Rata mensile", "rata_mensile_totale"), ("Interessi totali", "interessi_totali"),
+                            ("Costo totale", "costo_totale")):
+                testo, col = diff(r[k] - rif[k])
+                el.append(riga(nome, testo, colori=[col]))
+            d_mesi = mesi - rif["mesi"]
+            if d_mesi:
+                el.append(riga("Durata", f"{'+' if d_mesi > 0 else '-'}{abs(d_mesi)} mesi"))
+        massimo = max(risultati[k][chiave] for k in validi) or 1.0
+        el += [("sep",), ("nota", f"Classifica per {'rata' if tipo == 'rata' else 'costo'}       valore / scarto")]
+        for posto, k in enumerate(sorted(validi, key=lambda k: risultati[k][chiave]), 1):
+            v = risultati[k][chiave]
+            testo, col = diff(v - r[chiave])
+            el.append(riga(f"{posto}. Simulazione {k + 1}", eur(v), "questa" if k == i else testo,
+                           colori=[None, None if k == i else col], frac=v / massimo,
+                           simbolo="►" if k == i else " "))
+        if abs(r[chiave] - risultati[migliore][chiave]) < 0.005:
+            el.append(("nota", "★ È la rata più bassa" if tipo == "rata" else "★ È il costo totale più basso"))
+        el.append(("nota", "Scarto: quanto in più (+) o in meno (-) di questa"))
+    return {"elementi": el, "barra": "ko"}
+
+def _disegna_proiezione(app, cv, serie, colore, testo, titolo, dettagli=()):
     cv.delete("all")
     w, h = max(cv.winfo_width(), 120), max(cv.winfo_height(), 80)
     cv.create_text(8, 9, text=titolo, anchor="w", fill=testo, font=("Arial", 9, "bold"))
@@ -102,7 +260,7 @@ def _disegna_proiezione(cv, serie, colore, testo, titolo):
         alt = (x["residuo"] / massimo) * (h - pt - pb)
         x0 = pl + i * cw + cw * 0.15
         x1 = x0 + cw * 0.7
-        cv.create_rectangle(x0, h - pb - alt, x1, h - pb, fill=colore, outline="")
+        cv.create_rectangle(x0, h - pb - alt, x1, h - pb, fill=colore, outline="", tags=("barra", f"barra{i}"))
         if i == 0:
             et = "oggi"
         elif n > 14 and i % 2:
@@ -111,16 +269,68 @@ def _disegna_proiezione(cv, serie, colore, testo, titolo):
             et = "'" + str(x["anno_solare"])[2:]
         if et:
             cv.create_text((x0 + x1) / 2, h - 10, text=et, fill=testo, font=("Arial", 8))
-    tip = cv.create_text(w - pr, 9, text="", anchor="e", fill=testo, font=("Arial", 9))
+    attuale = {"i": None}
+
+    def _chiudi(_e=None):
+        if attuale["i"] is None:
+            return
+        attuale["i"] = None
+        cv.itemconfigure("barra", outline="")
+        if app.tooltip_win and app.tooltip_win.winfo_exists():
+            app.tooltip_win.withdraw()
 
     def _hover(e):
         i = int((e.x - pl) // cw) if cw > 0 else -1
-        if 0 <= i < n:
-            cv.itemconfigure(tip, text=f"{'Oggi' if i == 0 else serie[i]['anno_solare']}: {_it(serie[i]['residuo'])} €")
-        else:
-            cv.itemconfigure(tip, text="")
+        if not 0 <= i < n:
+            _chiudi()
+            return
+        if i == attuale["i"]:
+            return
+        _chiudi()
+        attuale["i"] = i
+        cv.itemconfigure(f"barra{i}", outline=testo, width=2)
+        x, y = e.x_root, e.y_root
+
+        def _posiziona(lw, lh):
+            px = x + 15 if x + 15 + lw <= cv.winfo_screenwidth() else x - lw - 15
+            py = y + 10 if y + 10 + lh <= cv.winfo_screenheight() else y - lh - 10
+            return max(px, 0), max(py, 0)
+        esegui_disegno_ricco(app, _contenuto_proiezione(serie, i, titolo, dettagli), x, y, _posiziona)
     cv.bind("<Motion>", _hover)
-    cv.bind("<Leave>", lambda e: cv.itemconfigure(tip, text=""))
+    cv.bind("<Leave>", _chiudi)
+
+STRATEGIE_KILLER = {
+    "Mantieni Rata": ("Paghi sempre la stessa rata, anche dopo ogni extra.",
+                      "L'extra abbatte il capitale e accorcia la durata:",
+                      "finisci prima e risparmi più interessi,",
+                      "ma la spesa fissa non si alleggerisce."),
+    "Ricalcola Rata": ("Dopo ogni extra la rata viene ricalcolata più bassa,",
+                       "sulla durata che resta: la spesa fissa si alleggerisce",
+                       "un poco alla volta, ma in genere paghi più interessi",
+                       "rispetto a mantenere la rata."),
+}
+
+def _contenuto_strategie(scelta, confronto):
+    el = [("titolo", "Strategia dell'extra"), ("sep",)]
+    for nome, righe in STRATEGIE_KILLER.items():
+        el.append(("titolo", f"{'▶ ' if nome == scelta else '  '}{nome}"))
+        el += [("nota", "  " + r) for r in righe]
+    if not confronto:
+        return {"elementi": el + [("sep",), ("nota", "Calcola il piano per vedere il confronto in euro.")], "barra": None}
+    a, b = confronto["Mantieni Rata"], confronto["Ricalcola Rata"]
+    el += [("sep",), ("riga", " ", "Confronto", ["Mantieni", "Ricalcola"], None, None), ("sep",)]
+    for etichetta, chiave in (("Fine", "fine"), ("Numero rate", "rate"), ("Ultima rata piena", "rata"),
+                              ("Extra versati", "extra"), ("Interessi", "interessi"),
+                              ("Risparmio interessi", "risparmio"), ("Totale versato", "versato")):
+        va, vb = a[chiave], b[chiave]
+        if chiave not in ("fine", "rate"):
+            va, vb = f"{_it(va)} €", f"{_it(vb)} €"
+        el.append(("riga", " ", etichetta, [str(va), str(vb)], None, None))
+    diff = b["interessi"] - a["interessi"]
+    if abs(diff) >= 0.01:
+        migliore = "Mantieni Rata" if diff > 0 else "Ricalcola Rata"
+        el += [("sep",), ("nota", f"{migliore}: {_it(abs(diff))} € di interessi in meno.")]
+    return {"elementi": el, "barra": None}
 
 DOMANDE_FIN = (
     ("Estinguere una parte?", "Con la liquidità che ho conviene estinguere una parte del finanziamento? Quanto, "
@@ -195,6 +405,50 @@ def _fin_sim(f, base, k, eventi):
     return (rate[0] / p if rate else 0.0, _dit(nuovo[-1]["data"]), (len(base) - len(nuovo)) * p,
             sum(r["int"] for r in base[k:]) - sum(r["int"] for r in nuovo[k:]))
 
+def _sost_da_piani(ids, oggi, stress_on=False, stress_delta=0.0, stress_anno=1):
+    from moduli.finanziamenti import _carica_fin, _status_fin, _eventi_validi, _aggiungi_mesi, _piano_fin
+    piani, nomi = [], []
+    residuo, pesato, mesi_max = 0.0, 0.0, 0
+    for f in _carica_fin():
+        if f.get("id") not in ids:
+            continue
+        nome = f.get("nome", "?")
+        res, err = _status_fin(f, oggi)
+        if err or not res:
+            return None, f"{nome}: {err or 'dati non validi'}"
+        st, righe, k = res
+        if st["stato"] == "estinto":
+            continue
+        tasso_ora = float(f["tasso"])
+        data_stress = _aggiungi_mesi(oggi, (stress_anno - 1) * 12)
+        for e in _eventi_validi(f):
+            if e["tipo"] == "tasso" and e["data"] <= (data_stress if stress_on else oggi):
+                tasso_ora = e["valore"]
+        if stress_on:
+            var = list(f.get("variazioni") or [])
+            var.append({"data": data_stress.isoformat(), "tipo": "tasso", "valore": tasso_ora + stress_delta,
+                        "strategia": "ricalcola"})
+            righe, err = _piano_fin(dict(f, variazioni=var))
+            if err:
+                return None, f"{nome}: {err}"
+        piani.append((righe, k, st["periodo"]))
+        nomi.append(nome)
+        residuo += st["residuo"]
+        pesato += st["residuo"] * tasso_ora
+        if k < len(righe):
+            fine = righe[-1]["data"]
+            mesi_max = max(mesi_max, (fine.year - oggi.year) * 12 + fine.month - oggi.month)
+    if not piani:
+        return None, "Nessun finanziamento attivo tra quelli scelti."
+    anni = max(1, -(-mesi_max // 12))
+    rate = [sum(righe[k]["rata_base"] / p for righe, k, p in piani if k < len(righe))]
+    for y in range(1, anni + 1):
+        da, a = _aggiungi_mesi(oggi, (y - 1) * 12), _aggiungi_mesi(oggi, y * 12)
+        rate.append(sum(r["rata_base"] for righe, k, _ in piani for r in righe[k:] if da < r["data"] <= a) / 12)
+    gia_pagate = sum(righe[k]["rata_base"] / p for righe, k, p in piani if 0 < k < len(righe))
+    return {"gia_pagate": gia_pagate, "nomi": nomi, "residuo": residuo, "tasso": pesato / residuo if residuo > 0 else 0.0,
+            "anni": anni, "rate": rate}, None
+
 def _fin_blocco_finanziamenti(self, oggi):
     from moduli.finanziamenti import _carica_fin, _status_fin, _eventi_validi
     L = ["FINANZIAMENTI:"]
@@ -215,7 +469,7 @@ def _fin_blocco_finanziamenti(self, oggi):
         st["tasso_ora"] = tasso_ora
         L.append(f"   {f.get('nome', '?')}: capitale {_it(f['capitale'])} €, tasso iniziale {_it(f['tasso'])} %, in vigore {_it(tasso_ora)} %, "
                  f"inizio {_iso_a_it(f.get('data_inizio'))}, rate {'trimestrali' if st['periodo'] == 3 else 'mensili'}, stato {STATI.get(st['stato'], st['stato'])}, rate {st['rate_pagate']}/"
-                 f"{st['rate_tot']}, rata {_it(st['rata_mensile'])} €, residuo {_it(st['residuo'])} €, fine {st['fine']}, "
+                 f"{st['rate_tot']}, rata {_it(st['rata_periodo'])} €, residuo {_it(st['residuo'])} €, fine {st['fine']}, "
                  f"interessi ancora da pagare {_it(st['int_restanti'])} €")
         for e in _eventi_validi(f):
             L.append(f"      variazione {e['data'].strftime('%d-%m-%Y')}: {e['tipo']} {_it(e['valore'])} ({e['strategia']})")
@@ -622,10 +876,12 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
         _disegna_avanzamento(cv_prog, grafici["pct"], VERDE, sfondo, fg)
         f = _corrente()
         nome = f["nome"] if f else ""
-        _disegna_proiezione(cv_proj_sel, grafici["sel"], BLU, fg,
+        _disegna_proiezione(self, cv_proj_sel, grafici["sel"], BLU, fg,
                             f"Debito residuo anno per anno - {nome}" if nome else "Debito residuo anno per anno")
-        _disegna_proiezione(cv_proj_tot, stato.get("serie"), BLU, fg,
-                            "Debito totale (tutti i finanziamenti attivi)")
+        _disegna_proiezione(self, cv_proj_tot, stato.get("serie"), BLU, fg,
+                            "Debito totale (tutti i finanziamenti attivi)",
+                            [(x["nome"], x["proiezione"]) for x in stato["dati"]
+                             if x.get("proiezione") and x["status"]["stato"] != "estinto"])
     for _cv in (cv_prog, cv_proj_sel, cv_proj_tot):
         _cv.bind("<Configure>", _ridisegna_grafici)
 
@@ -716,14 +972,15 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
             lbl_stato.config(text=f"⚠ {f['errore']}")
         else:
             s = f["status"]
+            tipo_rata = "trimestrale" if s.get("periodo") == 3 else "mensile"
             righe = [
                 f"{f['nome']}",
-                f"Stato: {STATI.get(s['stato'], s['stato'])}  -  rate pagate {s['rate_pagate']} di {s['rate_tot']}",
-                f"Capitale: {_it(f['capitale'])} €   Tasso: {_it(f['tasso'])} %   Inizio: {_iso_a_it(f['data_inizio'])}",
+                f"Stato: {STATI.get(s['stato'], s['stato'])}  -  Periodicità: {tipo_rata.capitalize()}  -  Rate: {s['rate_tot']} totali, "
+                f"{s['rate_pagate']} pagate, {s['rate_rimaste']} da pagare",
+                f"Capitale: {_it(f['capitale'])} €   Tasso: {_it(f['tasso'])} %   Inizio: {_iso_a_it(f['data_inizio'])}   "
+                f"Fine prevista: {s['fine']}",
                 f"Rimborsato: {_it(s['rimborsato'])} € ({_it(s['pct'], 1)} %)   Residuo: {_it(s['residuo'])} €",
-                f"Rata mensile: {_it(s['rata_mensile'])} €"
-                + (f" (rata trimestrale {_it(s['rata_periodo'])} €)" if s.get("periodo") == 3 else "")
-                + f"   Fine prevista: {s['fine']}",
+                f"Rata {tipo_rata}: {_it(s['rata_periodo'])} €",
                 f"Interessi pagati: {_it(s['int_pagati'])} €   restanti: {_it(s['int_restanti'])} €   "
                 f"totali: {_it(s['int_totali'])} €",
                 f"Costo totale (rate): {_it(s['costo_totale'])} €",
@@ -734,8 +991,10 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
                 righe.append(f"Prossima rata: {s['prossima_data']} ({quando}) - {_it(s['prossima_importo'])} €")
             if "risparmio_int" in s:
                 m = s["mesi_diff"]
-                righe.append(f"Effetto delle variazioni: interessi {_it(s['risparmio_int'])} € in meno, "
-                             f"{abs(m)} mesi {'prima' if m >= 0 else 'dopo'} (senza variazioni: fine {s['base_fine']})")
+                verso = "in meno" if s["risparmio_int"] >= -0.005 else "in più"
+                durata = f"{abs(m)} mesi {'prima' if m > 0 else 'dopo'}" if m else "durata invariata"
+                righe.append(f"Effetto delle variazioni: interessi {_it(abs(s['risparmio_int']))} € {verso}, "
+                             f"{durata} (senza variazioni: fine {s['base_fine']})")
             lbl_stato.config(text="\n".join(righe))
             grafici.update(pct=s["pct"], sel=f.get("proiezione"))
         tv_piano.delete(*tv_piano.get_children())
@@ -777,7 +1036,7 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
             else:
                 s = f["status"]
                 tv.insert("", "end", tags=("estinto",) if s["stato"] == "estinto" else (),
-                          values=(f["nome"], _it(s["residuo"]) + " €", _it(s["rata_mensile"]),
+                          values=(f["nome"], _it(s["residuo"]) + " €", _it(s["rata_periodo"]),
                                   f"{s['rate_pagate']}/{s['rate_tot']}", s["fine"]))
             if seleziona_id and f.get("id") == seleziona_id:
                 pos = i
@@ -906,7 +1165,12 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
             _msg("Errore", esito.get("errore", "Impossibile eliminare."))
         aggiorna()
 
-    def nuova_variazione():
+    def modifica_variazione():
+        sel = tv_var.selection()
+        if _corrente() and sel:
+            nuova_variazione(int(sel[0]))
+
+    def nuova_variazione(indice=None):
         f = _corrente()
         if not f or f.get("errore"):
             return
@@ -919,6 +1183,17 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
             ("strategia", "Dopo il versamento extra", "combo", nomi_strat[0], nomi_strat),
         ]
 
+        if indice is not None:
+            e = f["variazioni"][indice]
+            valore = float(e["valore"])
+            if e["tipo"] in ("durata", "prolunga"):
+                testo_valore = str(int(round(valore * 12)))
+            else:
+                testo_valore = f"{valore:.2f}".replace(".", ",")
+            attuali = {"data": _iso_a_it(e["data"]), "tipo": ETICHETTE_VAR[e["tipo"]], "valore": testo_valore,
+                       "strategia": STRATEGIE_VAR.get(e.get("strategia"), nomi_strat[0])}
+            campi = [(c, et, t, attuali[c], op) for c, et, t, _v, op in campi]
+
         def ok(v):
             iso = _data_iso(v["data"])
             if not iso:
@@ -926,13 +1201,13 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
             tipo = next(k for k in TIPI_VAR if ETICHETTE_VAR[k] == v["tipo"])
             strat = next(k for k, t in STRATEGIE_VAR.items() if t == v["strategia"])
             esito, codice = _fin_var_aggiungi({"id": f["id"], "data": iso, "tipo": tipo,
-                                                   "valore": v["valore"], "strategia": strat})
+                                                   "valore": v["valore"], "strategia": strat, "indice": indice})
             if codice != 200:
                 return esito.get("errore", "Variazione non valida.")
             aggiorna(f["id"])
             nb.select(f_var)
             return None
-        _dialogo("Nuova variazione", campi, ok)
+        _dialogo("Nuova variazione" if indice is None else "Modifica variazione", campi, ok)
 
     def elimina_variazione():
         f = _corrente()
@@ -1038,6 +1313,7 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
     _bottone(barra_piano, "Smarca esportate", smarca_rate, "reset", 2)
     _bottone(barra_piano, "Elimina esportate", elimina_rate, "delete", 2)
     _bottone(barra_var, "Aggiungi variazione", nuova_variazione, "aggiungi")
+    _bottone(barra_var, "Modifica variazione", modifica_variazione, "modifica")
     _bottone(barra_var, "Elimina variazione", elimina_variazione, "delete")
 
     def testo_report():
@@ -1056,7 +1332,7 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
                 out.append(f"{x['nome'][:32]:<32} | {x['errore']}")
                 continue
             s = x["status"]
-            out.append(f"{x['nome'][:32]:<32} | {_it(s['residuo']):>14} | {_it(s['rata_mensile']):>12} | "
+            out.append(f"{x['nome'][:32]:<32} | {_it(s['residuo']):>14} | {_it(s['rata_periodo']):>12} | "
                        f"{str(s['rate_pagate']) + '/' + str(s['rate_tot']):>9} | {s['fine']:>10} | "
                        f"{STATI.get(s['stato'], s['stato'])}")
         out.append(sep2)
@@ -1071,11 +1347,14 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
             ("Capitale", f"{_it(f['capitale'])} €"),
             ("Tasso annuo", f"{_it(f['tasso'])} %"),
             ("Data prima rata", _iso_a_it(f["data_inizio"])),
-            ("Rate pagate", f"{s['rate_pagate']} di {s['rate_tot']}"),
+            ("Fine prevista", s["fine"]),
+            ("Periodicità rate", "Trimestrale" if s.get("periodo") == 3 else "Mensile"),
+            ("Rate totali", f"{s['rate_tot']}"),
+            ("Rate pagate", f"{s['rate_pagate']}"),
+            ("Rate da pagare", f"{s['rate_rimaste']}"),
             ("Rimborsato", f"{_it(s['rimborsato'])} € ({_it(s['pct'], 1)} %)"),
             ("Debito residuo", f"{_it(s['residuo'])} €"),
-            ("Rata mensile", f"{_it(s['rata_mensile'])} €"),
-            ("Fine prevista", s["fine"]),
+            ("Rata trimestrale" if s.get("periodo") == 3 else "Rata mensile", f"{_it(s['rata_periodo'])} €"),
             ("Interessi pagati", f"{_it(s['int_pagati'])} €"),
             ("Interessi restanti", f"{_it(s['int_restanti'])} €"),
             ("Interessi totali", f"{_it(s['int_totali'])} €"),
@@ -1085,8 +1364,9 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
             coppie.append(("Prossima rata", f"{s['prossima_data']} - {_it(s['prossima_importo'])} €"))
         if "risparmio_int" in s:
             m = s["mesi_diff"]
-            coppie.append(("Effetto variazioni", f"interessi {_it(s['risparmio_int'])} € in meno, "
-                                                 f"{abs(m)} mesi {'prima' if m >= 0 else 'dopo'}"))
+            verso = "in meno" if s["risparmio_int"] >= -0.005 else "in più"
+            durata = f"{abs(m)} mesi {'prima' if m > 0 else 'dopo'}" if m else "durata invariata"
+            coppie.append(("Effetto variazioni", f"interessi {_it(abs(s['risparmio_int']))} € {verso}, {durata}"))
         for k, v in coppie:
             out.append(f" > {k + ':':<26} {v}")
         if f.get("variazioni"):
@@ -1120,6 +1400,7 @@ def crea_tab_finanziamenti(self, notebook, indice=None):
     tv.bind("<<TreeviewSelect>>", _mostra_dettaglio)
     tv.bind("<Double-1>", lambda e: nuovo(True) if tv.identify_row(e.y) else None)
     tv.bind("<Delete>", lambda e: elimina())
+    tv_var.bind("<Double-1>", lambda e: modifica_variazione() if tv_var.identify_row(e.y) else None)
     tv_var.bind("<Delete>", lambda e: elimina_variazione())
 
     frame.aggiorna = aggiorna
@@ -1137,7 +1418,7 @@ def calcolo_mutuo_prestito(self):
         pass
     import __main__ as _app
     EXPORT_FILES = _app.EXPORT_FILES
-    def popola_piano(tree_widget, capitale_iniziale, anni, mesi, rata_base, spese_mensili, tasso_mensile, title_label, ammortamento_extra=0):
+    def popola_piano(tree_widget, capitale_iniziale, anni, mesi, rata_base, spese_mensili, tasso_mensile, title_label, ammortamento_extra=0, costi_iniziali=0):
         import datetime
         oggi = datetime.date.today()
         if capitale_iniziale is None or anni is None or mesi is None:
@@ -1154,7 +1435,7 @@ def calcolo_mutuo_prestito(self):
                 "Ammortamento Extra",
                 f"{_fmt_it(ammortamento_extra)} €",
                 f"{_fmt_it(ammortamento_extra)} €",
-                "0.00 €",
+                "0,00 €",
                 f"{_fmt_it(debito_res)} €"
             ), tags=('extra_row',))
             tree_widget.tag_configure('extra_row', background='#e1f5fe')
@@ -1187,13 +1468,17 @@ def calcolo_mutuo_prestito(self):
                f"{_fmt_it(debito_res if debito_res > 0.005 else 0.0)} €"
             ))
         totale_rata_pagata = totale_capitale + totale_interessi + (spese_mensili * mesi)
+        taeg_piano = _taeg(capitale_iniziale - ammortamento_extra - costi_iniziali, rata_base_nuova + spese_mensili, mesi)
         riepilogo_text = (
             f"Capitale: {_fmt_it(capitale_iniziale)} €\n"
-            f"Durata: {anni} anni ({mesi} mesi)\n"
-            f"Tasso: {_fmt_it(tasso_mensile * 100 * 12)} %\n"
+            f"Durata: {_durata_it(mesi)}\n"
+            f"Tasso: {_fmt_it(tasso_mensile * 100 * 12)} %"
+            + (f"   -   TAEG indicativo: {_fmt_it(taeg_piano)} %" if taeg_piano is not None else "")
+            + "\n"
             f"Metodo: Ammortamento Francese (Rata Costante)\n"
             f"Ammortamento Extra: {_fmt_it(ammortamento_extra)} €\n"
-            f"Importo Totale Restituito: {_fmt_it(totale_rata_pagata)} €\n"
+            + (f"Costi iniziali: {_fmt_it(costi_iniziali)} €\n" if costi_iniziali > 0 else "")
+            + f"Costo Totale: {_fmt_it(totale_rata_pagata + costi_iniziali)} €\n"
             f"Interessi Totali: {_fmt_it(totale_interessi)} €"
         )
         title_label.config(text=riepilogo_text, wraplength=1000)
@@ -1226,149 +1511,337 @@ def calcolo_mutuo_prestito(self):
         tree.column("Quota Interessi", width=120, anchor="center")
         tree.column("Debito Residuo", width=120, anchor="center")            
         return tree, title_label
-    def calcola_scenario_singolo(capitale_iniziale, anni_simulazione, tasso_annuo, spese_mensili, ammortamento_extra=0):
-        try:
-            if ammortamento_extra > capitale_iniziale:
-                raise ValueError("L'ammortamento extra non può essere maggiore del capitale.")
-            tasso_mensile = tasso_annuo / 100 / 12
-            mesi_simulazione = anni_simulazione * 12
-            if mesi_simulazione <= 0:
-                return {
-                    "rata_mensile_totale": 0,
-                    "interessi_totali": 0,
-                    "importo_totale": ammortamento_extra,
-                    "capitale": capitale_iniziale,
-                    "anni": 0,
-                    "mesi": 0,
-                    "rata_base": 0,
-                    "spese_mensili": spese_mensili,
-                    "tasso_mensile": tasso_mensile,
-                    "tasso_annuo": tasso_annuo,
-                    "ammortamento_extra": ammortamento_extra
-                }
-            debito_res = capitale_iniziale - ammortamento_extra
-            if debito_res <= 0:
-                return {
-                    "rata_mensile_totale": 0,
-                    "interessi_totali": 0,
-                    "importo_totale": ammortamento_extra,
-                    "capitale": capitale_iniziale,
-                    "anni": 0,
-                    "mesi": 0,
-                    "rata_base": 0,
-                    "spese_mensili": spese_mensili,
-                    "tasso_mensile": tasso_mensile,
-                    "tasso_annuo": tasso_annuo,
-                    "ammortamento_extra": ammortamento_extra
-                }
-            if tasso_mensile > 0:
-                rata_base = debito_res * (tasso_mensile * (1 + tasso_mensile) ** mesi_simulazione) / ((1 + tasso_mensile) ** mesi_simulazione - 1)
-            else:
-                rata_base = debito_res / mesi_simulazione
-            interessi_totali_nuovi = (rata_base * mesi_simulazione) - debito_res
-            importo_totale_nuovo = debito_res + interessi_totali_nuovi + (spese_mensili * mesi_simulazione) + ammortamento_extra
-            return {
-                "rata_mensile_totale": rata_base + spese_mensili,
-                "interessi_totali": interessi_totali_nuovi,
-                "importo_totale": importo_totale_nuovo,
-                "capitale": capitale_iniziale,
-                "anni": anni_simulazione,
-                "mesi": mesi_simulazione,
-                "rata_base": rata_base,
-                "spese_mensili": spese_mensili,
-                "tasso_mensile": tasso_mensile,
-                "tasso_annuo": tasso_annuo,
-                "ammortamento_extra": ammortamento_extra
-            }
-        except (ValueError, OverflowError):
+    def calcola_scenario_singolo(capitale_iniziale, mesi_simulazione, tasso_annuo, spese_mensili, ammortamento_extra=0, costi_iniziali=0):
+        tasso_mensile = tasso_annuo / 100 / 12
+        debito_res = capitale_iniziale - ammortamento_extra
+        res = {"capitale": capitale_iniziale, "anni": mesi_simulazione / 12, "mesi": mesi_simulazione,
+               "spese_mensili": spese_mensili, "tasso_mensile": tasso_mensile, "tasso_annuo": tasso_annuo,
+               "ammortamento_extra": ammortamento_extra, "costi_iniziali": costi_iniziali}
+        if debito_res <= 0.005:
+            tot = ammortamento_extra + costi_iniziali
+            res.update(anni=0, mesi=0, rata_mensile_totale=0.0, rata_base=0.0, interessi_totali=0.0,
+                       importo_totale=tot, costo_totale=tot, int_cap=0.0, taeg=None)
+            return res
+        if tasso_mensile > 0:
+            rata_base = debito_res * (tasso_mensile * (1 + tasso_mensile) ** mesi_simulazione) / ((1 + tasso_mensile) ** mesi_simulazione - 1)
+        else:
+            rata_base = debito_res / mesi_simulazione
+        interessi = rata_base * mesi_simulazione - debito_res
+        costo_totale = capitale_iniziale + interessi + spese_mensili * mesi_simulazione + costi_iniziali
+        res.update(rata_mensile_totale=rata_base + spese_mensili, rata_base=rata_base, interessi_totali=interessi,
+                   importo_totale=costo_totale, costo_totale=costo_totale,
+                   int_cap=100.0 * interessi / capitale_iniziale,
+                   taeg=_taeg(debito_res - costi_iniziali, rata_base + spese_mensili, mesi_simulazione))
+        return res
+    def _lettura_riga(i):
+        campi = [e.get().strip() for e in entry_scenari[i]]
+        if not (campi[0] and campi[1] and campi[2]):
             return None
-    def aggiorna_simulazione_singola(i):
-        campi_input = [entry.get().replace(",", ".").strip() for entry in entry_scenari[i]]
-        if not campi_input[0] or not campi_input[1] or not campi_input[2]:
-            for lbl in lbl_scenari_risultati[i]: lbl.config(text="N/A", foreground=self.TEXT_COLOR )
-            popola_piano(trees_piani[i], None, None, None, None, None, None, labels_piani[i])
-            self.tutti_i_risultati[i] = None
-            return
+        nome = f"Simulazione {i + 1}"
+        def num(txt, etichetta):
+            try:
+                return float(txt.replace(",", ".")) if txt else 0.0
+            except ValueError:
+                raise ValueError(f"{nome}: «{etichetta}» non è un numero valido.")
+        capitale = num(campi[0], "Capitale")
+        tasso = num(campi[2], "Tasso")
+        spese = num(campi[3], "Spese incasso")
+        extra = num(campi[4], "Ammort. extra")
+        costi = num(campi[5], "Costi iniziali")
         try:
-            capitale_simulazione = float(campi_input[0])
-            anni_simulazione = int(campi_input[1])
-            tasso_annuo = float(campi_input[2])
-            spese = float(campi_input[3] or 0)
-            ammortamento_extra = float(campi_input[4] or 0)
-            if (capitale_simulazione <= 0 or anni_simulazione <= 0 or tasso_annuo < 0 or
-                capitale_simulazione > 500000 or anni_simulazione > 35 or tasso_annuo > 35):
-                self.show_custom_warning("Attenzione", "Assicurati che siano positivi e rientrino in un intervallo ragionevole.\ncapitale_simulazione > 500000 or anni_simulazione > 35 or tasso_annuo > 35")
-                raise ValueError("Uno o più valori non sono validi. Assicurati che siano positivi e rientrino in un intervallo ragionevole.")
-            if ammortamento_extra > capitale_simulazione:
-                self.show_custom_warning("Attenzione", "L'ammortamento extra non può essere maggiore del capitale.")
-                raise ValueError("L'ammortamento extra non può essere maggiore del capitale.")
-            risultati_scenario = calcola_scenario_singolo(capitale_simulazione, anni_simulazione, tasso_annuo, spese, ammortamento_extra)
-            if risultati_scenario is not None:
-                self.tutti_i_risultati[i] = risultati_scenario
-                risultati_principali = self.tutti_i_risultati[0]
-                lbl_scenari_risultati[i][0].config(text=f"{risultati_scenario['mesi']}")
-                lbl_scenari_risultati[i][1].config(text=f"{risultati_scenario['tasso_mensile'] * 100:.4f} %")
-                lbl_scenari_risultati[i][2].config(text=f"{_fmt_it(risultati_scenario['rata_mensile_totale'])} €")
-                lbl_scenari_risultati[i][3].config(text=f"{_fmt_it(risultati_scenario['interessi_totali'])} €")
-                costo_totale_cap_int = risultati_scenario['capitale'] + risultati_scenario['interessi_totali']
-                lbl_scenari_risultati[i][4].config(text=f"{_fmt_it(costo_totale_cap_int)} €")
-                if risultati_principali:
-                    risparmio = risultati_principali["interessi_totali"] - risultati_scenario["interessi_totali"]
-                    lbl_scenari_risultati[i][5].config(
-                        text=f"{_fmt_it(risparmio)} €", 
-                        foreground='green' if risparmio > 0 else ('#E53935' if risparmio < 0 else self.TEXT_COLOR)
-                    )
-                else:
-                    lbl_scenari_risultati[i][5].config(text="N/A", foreground=self.TEXT_COLOR)
-                popola_piano(
-                    trees_piani[i], risultati_scenario["capitale"], risultati_scenario["anni"],
-                    risultati_scenario["mesi"], risultati_scenario["rata_base"],
-                    risultati_scenario["spese_mensili"], risultati_scenario["tasso_mensile"],
-                    labels_piani[i], risultati_scenario["ammortamento_extra"]
-                )
-            else:
-                for lbl in lbl_scenari_risultati[i]: lbl.config(text="N/A", foreground=self.TEXT_COLOR)
-                popola_piano(trees_piani[i], None, None, None, None, None, None, labels_piani[i])
-                self.tutti_i_risultati[i] = None
+            mesi = _parse_durata_mesi(campi[1])
         except ValueError:
-            for lbl in lbl_scenari_risultati[i]: lbl.config(text="N/A", foreground=self.TEXT_COLOR)
-            popola_piano(trees_piani[i], None, None, None, None, None, None, labels_piani[i])
-            self.tutti_i_risultati[i] = None
-    def calcola_tutte_simulazioni():
-        self.tutti_i_risultati = [None] * 6
-        for i in range(6):
-            aggiorna_simulazione_singola(i)
-        aggiorna_tab_analisi(self.tutti_i_risultati)
+            raise ValueError(f"{nome}: durata non valida (anni, anche decimali come 7,5, oppure mesi come 90m).")
+        if not 0 < capitale <= 2000000:
+            raise ValueError(f"{nome}: il capitale deve essere tra 1 e 2.000.000 €.")
+        if not 1 <= mesi <= 600:
+            raise ValueError(f"{nome}: la durata deve essere da 1 mese a 50 anni.")
+        if not 0 <= tasso <= 35:
+            raise ValueError(f"{nome}: il tasso deve essere tra 0 e 35 %.")
+        if spese < 0 or extra < 0 or costi < 0:
+            raise ValueError(f"{nome}: spese, ammortamento extra e costi iniziali non possono essere negativi.")
+        if extra > capitale:
+            raise ValueError(f"{nome}: l'ammortamento extra non può essere maggiore del capitale.")
+        if costi > capitale:
+            raise ValueError(f"{nome}: i costi iniziali non possono essere maggiori del capitale.")
+        return capitale, mesi, tasso, spese, extra, costi
+    def _azzera_riga(i):
+        for lbl in lbl_scenari_risultati[i]:
+            lbl.config(text="N/A", foreground=self.TEXT_COLOR)
+        popola_piano(trees_piani[i], None, None, None, None, None, None, labels_piani[i])
+        self.tutti_i_risultati[i] = None
+    def _calcola_riga(i):
+        try:
+            dati = _lettura_riga(i)
+        except ValueError as exc:
+            _azzera_riga(i)
+            lbl_scenari_risultati[i][5].config(text="⚠ dati non validi", foreground="#E53935")
+            return str(exc)
+        if dati is None:
+            _azzera_riga(i)
+            return None
+        capitale, mesi, tasso, spese, extra, costi = dati
+        res = calcola_scenario_singolo(capitale, mesi, tasso, spese, extra, costi)
+        self.tutti_i_risultati[i] = res
+        popola_piano(trees_piani[i], res["capitale"], res["anni"], res["mesi"], res["rata_base"],
+                     res["spese_mensili"], res["tasso_mensile"], labels_piani[i],
+                     res["ammortamento_extra"], res["costi_iniziali"])
+        return None
+    def _aggiorna_etichette():
+        risultati = self.tutti_i_risultati
+        validi = [i for i, r in enumerate(risultati) if r]
+        base = validi[0] if validi else None
+        self.sim_base_idx = base
+        migliore_costo = migliore_rata = None
+        if len(validi) >= 2:
+            migliore_costo = min(validi, key=lambda k: risultati[k]["costo_totale"])
+            migliore_rata = min(validi, key=lambda k: risultati[k]["rata_mensile_totale"])
+        for i in validi:
+            r = risultati[i]
+            lbl = lbl_scenari_risultati[i]
+            lbl[0].config(text=f"{r['mesi']}")
+            lbl[1].config(text=f"{_fmt_it(r['rata_mensile_totale'])} €", foreground="green" if i == migliore_rata else self.TEXT_COLOR)
+            lbl[2].config(text=f"{_fmt_it(r['int_cap'], ',.1f')} %")
+            lbl[3].config(text=f"{_fmt_it(r['interessi_totali'])} €")
+            lbl[4].config(text=f"{_fmt_it(r['costo_totale'])} €", foreground="green" if i == migliore_costo else self.TEXT_COLOR)
+            if i == base:
+                lbl[5].config(text="Base", foreground=self.TEXT_COLOR)
+            else:
+                risparmio = risultati[base]["interessi_totali"] - r["interessi_totali"]
+                lbl[5].config(text=f"{_fmt_it(risparmio)} €",
+                              foreground="green" if risparmio > 0 else ("#E53935" if risparmio < 0 else self.TEXT_COLOR))
+        lbl_head_risp.config(text=f"Risparmio vs Sim. {base + 1}" if base is not None else "Risparmio")
+        if migliore_costo is not None:
+            lbl_sim_legenda.config(text=f"Costo totale più basso: Simulazione {migliore_costo + 1}   -   Rata più bassa: Simulazione {migliore_rata + 1}   (in verde)")
+        else:
+            lbl_sim_legenda.config(text="")
     def aggiorna_tab_analisi(risultati):
         for row in tree_analisi.get_children():
             tree_analisi.delete(row)
-        risultati_principali = risultati[0] if risultati and risultati[0] else None
+        validi = [i for i, r in enumerate(risultati) if r]
+        base = validi[0] if validi else None
+        migliore = min(validi, key=lambda k: risultati[k]["costo_totale"]) if len(validi) >= 2 else None
+        tree_analisi.heading("Risparmio Interessi", text=f"Risparmio vs Sim. {base + 1}" if base is not None else "Risparmio Interessi")
         for i, res in enumerate(risultati):
-            if res:
-                risparmio = 0.0
-                if risultati_principali:
-                    risparmio = risultati_principali["interessi_totali"] - res["interessi_totali"]
-                tree_analisi.insert("", "end", values=(
-                    f"Simulazione {i+1}", 
-                    f"{_fmt_it(res['capitale'])} €",
-                    f"{res['anni']} anni ({res['mesi']} rate)", 
-                    f"{_fmt_it(res['tasso_annuo'])} %",
-                    f"{_fmt_it(res['ammortamento_extra'])} €",
-                    f"{_fmt_it(res['rata_mensile_totale'])} €", 
-                    f"{_fmt_it(res['importo_totale'])} €",
-                    f"{_fmt_it(res['interessi_totali'])} €",
-                    f"{_fmt_it(risparmio)} €"
-                ), tags=('all_rows',))
-        tree_analisi.tag_configure('all_rows', font=('Arial', 10, 'bold'))
+            if not res:
+                continue
+            if i == base:
+                risp = "Base"
+            else:
+                risp = f"{_fmt_it(risultati[base]['interessi_totali'] - res['interessi_totali'])} €"
+            taeg_txt = f"{_fmt_it(res['taeg'])} %" if res.get("taeg") is not None else "-"
+            tree_analisi.insert("", "end", values=(
+                f"Simulazione {i+1}",
+                f"{_fmt_it(res['capitale'])} €",
+                f"{_durata_it(res['mesi'], False)} ({res['mesi']} rate)",
+                f"{_fmt_it(res['tasso_annuo'])} %",
+                taeg_txt,
+                f"{_fmt_it(res['ammortamento_extra'])} €",
+                f"{_fmt_it(res['costi_iniziali'])} €",
+                f"{_fmt_it(res['rata_mensile_totale'])} €",
+                f"{_fmt_it(res['costo_totale'])} €",
+                f"{_fmt_it(res['interessi_totali'])} €",
+                risp
+            ), tags=("all_rows", "migliore") if i == migliore else ("all_rows",))
+        tree_analisi.tag_configure("all_rows", font=("Arial", 10, "bold"))
+        tree_analisi.tag_configure("migliore", foreground="green")
+    def _disegna_barre(cv, titolo, voci, colori, nomi, contenuto=None):
+        w, h = cv.winfo_width(), cv.winfo_height()
+        stato = getattr(cv, "_tip", None)
+        if stato is None:
+            stato = cv._tip = {"k": None, "job": None, "firma": None}
+        firma = repr((w, h, voci, self.TEXT_COLOR, [contenuto(k) for k in range(len(voci))] if contenuto else None))
+        if firma == stato["firma"]:
+            return
+        stato["firma"] = firma
+
+        def _chiudi():
+            if stato["job"]:
+                cv.after_cancel(stato["job"])
+                stato["job"] = None
+            if stato["k"] is None:
+                return
+            stato["k"] = None
+            cv.itemconfigure("contorno", outline="")
+            if self.tooltip_win and self.tooltip_win.winfo_exists():
+                self.tooltip_win.withdraw()
+
+        _chiudi()
+        cv.delete("all")
+        cv.unbind("<Motion>")
+        aree = []
+        testo = self.TEXT_COLOR
+        cv.create_text(w / 2, 14, text=titolo, fill=testo, font=("Arial", 10, "bold"))
+        if not voci:
+            cv.create_text(w / 2, h / 2, text="Nessun dato: calcola le simulazioni", fill=testo)
+            return
+        if w < 80 or h < 120:
+            return
+        x0, x1, y0, y1 = 20, w - 20, 60, h - 34
+        massimo = max(sum(v) for _, v in voci) or 1.0
+        passo = (x1 - x0) / len(voci)
+        larg = passo * 0.55
+        if nomi:
+            x = x0
+            for nome, col in zip(nomi, colori):
+                cv.create_rectangle(x, 28, x + 10, 38, fill=col, outline=col)
+                cv.create_text(x + 14, 33, text=nome, fill=testo, anchor="w", font=("Arial", 8))
+                x += 14 + 7 * len(nome) + 14
+        cv.create_line(x0, y1, x1, y1, fill=testo)
+        for k, (etic, valori) in enumerate(voci):
+            xc = x0 + passo * (k + 0.5)
+            y_corr = y1
+            barra = f"barra{k}"
+            for val, col in zip(valori, colori):
+                alt = (y1 - y0) * val / massimo
+                if alt > 0:
+                    cv.create_rectangle(xc - larg / 2, y_corr - alt, xc + larg / 2, y_corr, fill=col, outline=col)
+                y_corr -= alt
+            cv.create_text(xc, y_corr - 9, text=_fmt_it(sum(valori), ",.0f"), fill=testo, font=("Arial", 8, "bold"))
+            cv.create_text(xc, y1 + 14, text=etic, fill=testo, font=("Arial", 9))
+            cv.create_rectangle(xc - larg / 2, y_corr, xc + larg / 2, y1, outline="", width=2,
+                                tags=("contorno", barra))
+            aree.append((xc - larg / 2, y_corr - 18, xc + larg / 2, y1 + 22))
+        if not contenuto:
+            return
+        def _barra_sotto(x, y):
+            return next((n for n, (a, b, c, d) in enumerate(aree) if a <= x <= c and b <= y <= d), None)
+
+        def _sorveglia():
+            stato["job"] = None
+            try:
+                px, py = cv.winfo_pointerxy()
+                if cv.winfo_viewable() and _barra_sotto(px - cv.winfo_rootx(), py - cv.winfo_rooty()) == stato["k"]:
+                    stato["job"] = cv.after(150, _sorveglia)
+                else:
+                    _chiudi()
+            except tk.TclError:
+                pass
+
+        def _hover(e):
+            k = _barra_sotto(e.x, e.y)
+            if k is None or k == stato["k"]:
+                return
+            _chiudi()
+            stato["k"] = k
+            cv.itemconfigure(f"barra{k}", outline=testo)
+            sinistra = cv.winfo_rootx() + int(aree[k][0])
+            destra = cv.winfo_rootx() + int(aree[k][2])
+            alto = cv.winfo_rooty()
+
+            def _posiziona(lw, lh):
+                px = destra + 12 if destra + 12 + lw <= cv.winfo_screenwidth() else sinistra - 12 - lw
+                py = min(alto, cv.winfo_screenheight() - lh - 40)
+                return max(px, 0), max(py, 0)
+            esegui_disegno_ricco(self, contenuto(k), e.x_root, e.y_root, _posiziona)
+            stato["job"] = cv.after(150, _sorveglia)
+        cv.bind("<Motion>", _hover)
+    def _disegna_confronto(event=None):
+        try:
+            validi = [(i, r) for i, r in enumerate(self.tutti_i_risultati) if r]
+            _disegna_barre(cv_conf_rata, "Rata mensile (€)",
+                           [(f"S{i + 1}", [r["rata_mensile_totale"]]) for i, r in validi], ["#66BB6A"], None,
+                           lambda k: _contenuto_confronto(self.tutti_i_risultati, validi[k][0], "rata"))
+            _disegna_barre(cv_conf_costo, "Costo totale (€)",
+                           [(f"S{i + 1}", [r["capitale"], r["interessi_totali"],
+                                           r["spese_mensili"] * r["mesi"] + r["costi_iniziali"]]) for i, r in validi],
+                           ["#42A5F5", "#FFA726", "#9E9E9E"], ["Capitale", "Interessi", "Spese e costi"],
+                           lambda k: _contenuto_confronto(self.tutti_i_risultati, validi[k][0], "costo"))
+        except tk.TclError:
+            pass
+    sim_stato = {"firma": None}
+    def calcola_tutte_simulazioni(silenzioso=False):
+        self.tutti_i_risultati = [None] * 6
+        errori = []
+        for i in range(6):
+            err = _calcola_riga(i)
+            if err:
+                errori.append(err)
+        _aggiorna_etichette()
+        aggiorna_tab_analisi(self.tutti_i_risultati)
+        _disegna_confronto()
+        sim_stato["firma"] = tuple(e.get() for riga in entry_scenari for e in riga)
+        if errori and not silenzioso:
+            self.show_custom_warning("Controlla i dati", "\n".join(errori))
+    def _sim_auto_ricalcolo(event=None):
+        try:
+            if tuple(e.get() for riga in entry_scenari for e in riga) == sim_stato["firma"]:
+                return
+            calcola_tutte_simulazioni(silenzioso=True)
+        except tk.TclError:
+            pass
+    def _duplica_riga(i):
+        valori = [e.get() for e in entry_scenari[i]]
+        if not all(v.strip() for v in valori[:3]):
+            self.show_custom_warning("Duplica", f"La Simulazione {i + 1} non è compilata.")
+            return
+        libera = next((k for k in range(6) if k != i and not any(e.get().strip() for e in entry_scenari[k])), None)
+        if libera is None:
+            self.show_custom_warning("Duplica", "Tutte le simulazioni sono occupate: svuotane una.")
+            return
+        for e, v in zip(entry_scenari[libera], valori):
+            e.delete(0, tk.END)
+            e.insert(0, v)
+        entry_scenari[libera][0].focus_set()
+        calcola_tutte_simulazioni(silenzioso=True)
+    def _sim_carica_finanziamento(f, st):
+        oggi = datetime.date.today()
+        tasso = float(f["tasso"])
+        for ev in sorted(f.get("variazioni") or [], key=lambda x: str(x.get("data"))):
+            if ev.get("tipo") == "tasso" and str(ev.get("data")) <= oggi.isoformat():
+                tasso = float(ev["valore"])
+        per = st["periodo"]
+        mesi = max(1, min(600, st["rate_rimaste"] * per))
+        spese = float(f.get("spese") or 0.0)
+        valori = (f"{st['residuo']:.2f}".replace(".", ","), f"{mesi}m", f"{tasso:g}".replace(".", ","),
+                  f"{spese:.2f}".replace(".", ",") if spese else "", "", "")
+        for e, v in zip(entry_scenari[0], valori):
+            e.delete(0, tk.END)
+            e.insert(0, v)
+        lbl_sim_fin.config(text=f"Simulazione 1 = {f.get('nome', '?')}  -  residuo {_it(st['residuo'])} €, "
+                                f"{st['rate_rimaste']} rate {'trimestrali' if per == 3 else 'mensili'}, fine {st['fine']}"
+                                + ("  (calcolata con rate mensili)" if per == 3 else ""))
+        calcola_tutte_simulazioni()
+    def _sim_scegli_finanziamento():
+        from moduli.finanziamenti import _carica_fin, _status_fin
+        oggi = datetime.date.today()
+        attivi = []
+        for f in _carica_fin():
+            try:
+                res, err = _status_fin(f, oggi)
+            except Exception:
+                continue
+            if res and not err and res[0]["stato"] != "estinto":
+                attivi.append((f, res[0]))
+        if not attivi:
+            self.show_custom_warning("Nessun finanziamento", "Non ci sono finanziamenti attivi: inseriscili in «I miei finanziamenti».")
+            return
+        if any(e.get().strip() for e in entry_scenari[0]) and not self.show_custom_askyesno(
+                "Simulazione 1", "La Simulazione 1 contiene già dei dati. Sostituirli con il finanziamento scelto?"):
+            return
+        win = tk.Toplevel(root, bg=self.COLOR_TOPLEVEL)
+        win.title("Scegli il finanziamento")
+        win.transient(root)
+        win.bind("<Escape>", lambda e: win.destroy())
+        for f, st in attivi:
+            b = ttk.Label(win, text=f"{f.get('nome', '?')}  -  residuo {_it(st['residuo'])} €, fine {st['fine']}",
+                          background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
+            b.pack(fill=tk.X, padx=12, pady=4)
+            b.bind("<Button-1>", lambda e, f=f, st=st: (win.destroy(), _sim_carica_finanziamento(f, st)))
+        win.wait_visibility()
+        win.grab_set()
     def resetta_tutti_i_campi_simulazione():
         for i in range(6):
             for entry_widget in entry_scenari[i]:
                 entry_widget.delete(0, tk.END)
-            for lbl in lbl_scenari_risultati[i]:
-                lbl.config(text="N/A", foreground=self.TEXT_COLOR)
-            popola_piano(trees_piani[i], None, None, None, None, None, None, labels_piani[i])
-            self.tutti_i_risultati[i] = None
+            _azzera_riga(i)
+        self.sim_base_idx = None
+        lbl_sim_fin.config(text="")
+        lbl_sim_legenda.config(text="")
+        lbl_head_risp.config(text="Risparmio")
+        sim_stato["firma"] = None
         aggiorna_tab_analisi(self.tutti_i_risultati)
+        _disegna_confronto()
     def anteprima_testo(contenuto_testo, nome_file):
         preview_window = tk.Toplevel(root, bg=self.COLOR_TOPLEVEL)
         preview_window.title("Report Finanziamenti")
@@ -1468,43 +1941,49 @@ def calcolo_mutuo_prestito(self):
                 f"{linea_sep}\n"
         )
         if has_sim and idx_notebook not in (idx_rata_sost_tab, idx_killer_tab, idx_sost_tab):
-            contenuto_testo += "Categoria            | Simulazione 1 | Simulazione 2 | Simulazione 3 | Simulazione 4 | Simulazione 5 | Simulazione 6\n"
-            contenuto_testo += "─────────────────────┼───────────────┼───────────────┼───────────────┼───────────────┼───────────────┼───────────────\n"
-            
+            base_idx = self.sim_base_idx if self.sim_base_idx is not None else 0
             sim_data = {
-                "Capitale (€)": [], "Durata (anni)": [], "N° Rate": [], "Scadenza Prevista": [],
-                "Tasso (%)": [], "Spese Incasso (€)": [], "Ammort. Extra (€)": [], 
-                "Rata Mensile (€)": [], "Interessi Totali (€)": [], "Costo Totale (€)": [], 
-                "Risparmio Int. (€)": []
+                "Capitale (€)": [], "Durata": [], "N° Rate": [], "Scadenza Prevista": [],
+                "Tasso (%)": [], "TAEG indicativo (%)": [], "Spese Incasso (€)": [], "Ammort. Extra (€)": [],
+                "Costi Iniziali (€)": [], "Rata Mensile (€)": [], "Interessi Totali (€)": [],
+                "Interessi/Capitale (%)": [], "Costo Totale (€)": [], f"Risparmio vs Sim. {base_idx + 1} (€)": []
             }
-            
-            risultati_principali = self.tutti_i_risultati[0] if self.tutti_i_risultati[0] else None
+            chiave_risp = f"Risparmio vs Sim. {base_idx + 1} (€)"
+            risultati_principali = self.tutti_i_risultati[base_idx] if self.tutti_i_risultati[base_idx] else None
             for i, res in enumerate(self.tutti_i_risultati):
                 if res:
                     mesi_res = int(res['mesi'])
                     target_date = oggi + datetime.timedelta(days=int(mesi_res * 30.44))
-                    data_stringa = target_date.strftime('%m/%Y')
                     sim_data["Capitale (€)"].append(f"{_fmt_it(res['capitale'])}")
-                    sim_data["Durata (anni)"].append(f"{res['anni']}")
+                    sim_data["Durata"].append((f"{mesi_res // 12}a" + (f" {mesi_res % 12}m" if mesi_res % 12 else "")) if mesi_res >= 12 else f"{mesi_res}m")
                     sim_data["N° Rate"].append(f"{res['mesi']}")
-                    sim_data["Scadenza Prevista"].append(data_stringa)
+                    sim_data["Scadenza Prevista"].append(target_date.strftime('%m/%Y'))
                     sim_data["Tasso (%)"].append(f"{_fmt_it(res['tasso_annuo'])}")
+                    sim_data["TAEG indicativo (%)"].append(f"{_fmt_it(res['taeg'])}" if res.get('taeg') is not None else "-")
                     sim_data["Spese Incasso (€)"].append(f"{_fmt_it(res['spese_mensili'])}")
                     sim_data["Ammort. Extra (€)"].append(f"{_fmt_it(res['ammortamento_extra'])}")
+                    sim_data["Costi Iniziali (€)"].append(f"{_fmt_it(res['costi_iniziali'])}")
                     sim_data["Rata Mensile (€)"].append(f"{_fmt_it(res['rata_mensile_totale'])}")
                     sim_data["Interessi Totali (€)"].append(f"{_fmt_it(res['interessi_totali'])}")
-                    sim_data["Costo Totale (€)"].append(f"{_fmt_it(res['capitale'] + res['interessi_totali'])}")
-                    risparmio = risultati_principali["interessi_totali"] - res["interessi_totali"] if risultati_principali and i > 0 else 0.0
-                    sim_data["Risparmio Int. (€)"].append(f"{_fmt_it(risparmio)}")
+                    sim_data["Interessi/Capitale (%)"].append(f"{_fmt_it(res['int_cap'], ',.1f')}")
+                    sim_data["Costo Totale (€)"].append(f"{_fmt_it(res['costo_totale'])}")
+                    if i == base_idx or not risultati_principali:
+                        sim_data[chiave_risp].append("Base")
+                    else:
+                        sim_data[chiave_risp].append(f"{_fmt_it(risultati_principali['interessi_totali'] - res['interessi_totali'])}")
                 else:
-                    for key in sim_data: sim_data[key].append("")
+                    for key in sim_data:
+                        sim_data[key].append("")
             max_len_cat = max(len(cat) for cat in sim_data.keys())
+            sep_sopra = "─" * (max_len_cat + 1) + "┼" + "┼".join("─" * 15 for _ in range(6))
+            sep_sotto = "─" * (max_len_cat + 1) + "┴" + "┴".join("─" * 15 for _ in range(6))
+            contenuto_testo += f"{'Categoria':<{max_len_cat}} | " + " | ".join(f"{'Simulazione ' + str(n):<13}" for n in range(1, 7)) + "\n"
+            contenuto_testo += sep_sopra + "\n"
             for cat, values in sim_data.items():
-                formatted_cat = f"{cat}{' ' * (max_len_cat - len(cat))}"
-                formatted_values = " | ".join(f"{val:<13}" for val in values)
-                contenuto_testo += f"{formatted_cat} | {formatted_values}\n"
-                if cat in ["Ammort. Extra (€)", "Costo Totale (€)", "Risparmio Int. (€)"]:
-                    contenuto_testo += "─────────────────────┴───────────────┴───────────────┴───────────────┴───────────────┴───────────────┴───────────────\n"
+                contenuto_testo += f"{cat:<{max_len_cat}} | " + " | ".join(f"{val:<13}" for val in values) + "\n"
+                if cat in ("Costi Iniziali (€)", "Costo Totale (€)", chiave_risp):
+                    contenuto_testo += sep_sotto + "\n"
+            contenuto_testo += "Costo Totale = capitale + interessi + spese di incasso + costi iniziali. Il TAEG è indicativo.\n"
 
         idx_piano_start = sub_notebook.index(analisi_frame) + 1
         idx_piano_end   = idx_piano_start + 5
@@ -1526,6 +2005,8 @@ def calcolo_mutuo_prestito(self):
                     f"{_fmt_it(rs['rata_disp'], '<25,.2f')} | {rs['anni']:>13} | "
                     f"{_fmt_it(rs['tasso'], '>15,.2f')} | {_fmt_it(rs['spese'], '>17,.2f')} | {_fmt_it(rs['capitale_max'], '>21,.2f')}\n"
                 )
+                if rs.get('rate_in_corso', 0) > 0:
+                    contenuto_testo += f"Rate dei finanziamenti in corso già detratte: {_fmt_it(rs['rate_in_corso'])} € al mese (rata libera {_fmt_it(rs['rata_disp'] - rs['rate_in_corso'])} €)\n"
                 contenuto_testo += linea + "\n"
                 contenuto_testo += f"{'Periodo':<30} | {'Rata (€)':>12} | {'Cap. (€)':>12} | {'Int. (€)':>12} | {'Residuo (€)':>15}\n"
                 contenuto_testo += linea + "\n"
@@ -1543,6 +2024,10 @@ def calcolo_mutuo_prestito(self):
                 contenuto_testo += "\n📋 SOSTENIBILITÀ NEL TEMPO\n"
                 linea = "─" * 117
                 contenuto_testo += linea + "\n"
+                if p.get('piani'):
+                    contenuto_testo += f"Piani inclusi: {', '.join(p['piani'])}   (importo = debito residuo, tasso = media pesata)\n"
+                    if p['spese_nette'] < p['spese0']:
+                        contenuto_testo += f"Spese fisse al netto delle rate: {_fmt_it(p['spese_nette'])} €\n"
                 contenuto_testo += (
                     f"Entrate nette mensili: {_fmt_it(p['entrate0'])} €   |   "
                     f"Spese fisse mensili: {_fmt_it(p['spese0'])} €   |   "
@@ -1622,14 +2107,18 @@ def calcolo_mutuo_prestito(self):
                 strat = k_tot.get('strategia', 'N/D')
                 total_int_k = sum(item['quota_int'] for item in self.killer_stats)
                 total_vers_k = sum(item['versato'] for item in self.killer_stats)
-                durata_effettiva = max(0, mesi_input - mesi_risp)
+                per_k = k_tot.get('periodo', 1)
+                durata_effettiva = max(0, mesi_input - mesi_risp // per_k)
                 oggi = datetime.date.today()
                 def get_date_str(m):
                     if m <= 0: return "IMMEDIATA"
+                    if k_tot.get('prima_rata'):
+                        from moduli.finanziamenti import _aggiungi_mesi
+                        return _aggiungi_mesi(k_tot['prima_rata'], m - per_k).strftime('%m/%Y')
                     target = oggi + datetime.timedelta(days=int(m * 30.44))
                     return target.strftime('%m/%Y')
-                d_fine_std = get_date_str(mesi_input)
-                d_fine_k   = get_date_str(durata_effettiva)
+                d_fine_std = get_date_str(mesi_input * per_k)
+                d_fine_k   = get_date_str(durata_effettiva * per_k)
                 contenuto_testo += "\n\n🎯 " + "═"*45 + " PIANO KILLER " + "═"*55 + "\n"
                 contenuto_testo += f"Sintesi: {getattr(self, 'killer_summary', 'Analisi Estinzione Strategica')}\n"
                 contenuto_testo += f"{'─'*117}\n"
@@ -1638,7 +2127,7 @@ def calcolo_mutuo_prestito(self):
                 contenuto_testo += f"{' > Debito Residuo Iniziale:':<45} {_fmt_it(capitale_input, '>20,.2f')} €\n"
                 if extra_s_input > 0:
                     contenuto_testo += f"{' > Abbattimento Immediato:':<45} {_fmt_it(extra_s_input, '>20,.2f')} €\n"
-                contenuto_testo += f"{' > Rata Mensile Attuale:':<45} {_fmt_it(rata_input, '>20,.2f')} €\n"
+                contenuto_testo += f"{' > Rata ' + ('Trimestrale' if per_k == 3 else 'Mensile') + ' Attuale:':<45} {_fmt_it(rata_input, '>20,.2f')} €\n"
                 contenuto_testo += f"{' > Durata Residua Dichiarata:':<45} {mesi_input:>20} rate\n"
                 contenuto_testo += f"{' > Tasso Applicato:':<45} {_fmt_it(tasso_input, '>20,.2f')} %\n"
                 contenuto_testo += f"{'─'*117}\n"
@@ -1652,6 +2141,19 @@ def calcolo_mutuo_prestito(self):
                 contenuto_testo += f"{'─'*117}\n"
                 contenuto_testo += " Metodo: Ricalcolo interessi su debito residuo (Ammortamento Francese)\n"
                 contenuto_testo += f"{' > Strategia Selezionata:':<45} {strat.upper():>20}\n"
+                for riga in STRATEGIE_KILLER.get(strat, ()):
+                    contenuto_testo += f"   {riga}\n"
+                confronto = getattr(self, 'killer_confronto', None)
+                if confronto:
+                    contenuto_testo += f"{'─'*117}\n"
+                    contenuto_testo += f"{' CONFRONTO STRATEGIE':<45} {'Mantieni Rata':>20} {'Ricalcola Rata':>20}\n"
+                    for etichetta, chiave in (("Fine", "fine"), ("Numero rate", "rate"), ("Ultima rata piena", "rata"),
+                                              ("Extra versati", "extra"), ("Interessi", "interessi"),
+                                              ("Risparmio interessi", "risparmio"), ("Totale versato", "versato")):
+                        va, vb = (confronto[n][chiave] for n in ("Mantieni Rata", "Ricalcola Rata"))
+                        if chiave not in ("fine", "rate"):
+                            va, vb = f"{_it(va)} €", f"{_it(vb)} €"
+                        contenuto_testo += f"{' > ' + etichetta + ':':<45} {va:>20} {vb:>20}\n"
                 contenuto_testo += f"{'─'*117}\n"
                 contenuto_testo += f"{' > Risparmio Interessi Netto:':<45} {_fmt_it(risparmio_k, '>20,.2f')} €\n"
                 contenuto_testo += f"{' > Totale Interessi da Pagare:':<45} {_fmt_it(total_int_k, '>20,.2f')} €\n"
@@ -1699,7 +2201,7 @@ def calcolo_mutuo_prestito(self):
                         )
                     if self.killer_stats:
                         ultima_r = self.killer_stats[-1]
-                        mesi_totali = len(self.killer_stats)
+                        mesi_totali = k_tot.get('rate', 0) * per_k
                         data_fine = oggi + datetime.timedelta(days=int(mesi_totali * 30.44))
                         contenuto_testo += (
                             f"{'CHIUSURA':<10} | "
@@ -1714,16 +2216,22 @@ def calcolo_mutuo_prestito(self):
                     contenuto_testo += "* Impatto Reale: Sforzo finanziario netto (Extra versato - Risparmio generato dalla riduzione della rata).\n"
                 contenuto_testo += "\nDettaglio Piano Di Ammortamento Killer:\n"
                 contenuto_testo += "─"*117 + "\n"
-                contenuto_testo += f"{'Periodo':<30} | {'Versato (€)':>15} | {'Quota Cap. (€)':>15} | {'Quota Int. (€)':>15} | {'Residuo (€)':>15}\n"
+                contenuto_testo += f"{'Periodo':<21} | {'Rata (€)':>13} | {'Extra (€)':>13} | {'Totale (€)':>13} | {'Quota Cap.':>13} | {'Quota Int.':>13} | {'Residuo (€)':>13}\n"
                 contenuto_testo += "─"*117 + "\n"
                 for row in self.killer_stats:
                     contenuto_testo += (
-                        f"{str(row['mese']):<30} | "
-                        f"{_fmt_it(row['versato'], '>15,.2f')} | "
-                        f"{_fmt_it(row['quota_cap'], '>15,.2f')} | "
-                        f"{_fmt_it(row['quota_int'], '>15,.2f')} | "
-                        f"{_fmt_it(row['residuo'], '>15,.2f')}\n"
+                        f"{str(row['mese']):<21} | "
+                        f"{_fmt_it(row['rata'], '>13,.2f')} | "
+                        f"{_fmt_it(row['extra'], '>13,.2f')} | "
+                        f"{_fmt_it(row['versato'], '>13,.2f')} | "
+                        f"{_fmt_it(row['quota_cap'], '>13,.2f')} | "
+                        f"{_fmt_it(row['quota_int'], '>13,.2f')} | "
+                        f"{_fmt_it(row['residuo'], '>13,.2f')}\n"
                     )
+                contenuto_testo += "─"*117 + "\n"
+                contenuto_testo += f"{'TOTALE':<21} | " + " | ".join(
+                    _fmt_it(sum(x[c] for x in self.killer_stats), '>13,.2f')
+                    for c in ('rata', 'extra', 'versato', 'quota_cap', 'quota_int')) + "\n"
                 contenuto_testo += "═"*117 + "\n"
         contenuto_testo += f"\nReport generato il: {datetime.datetime.now().strftime('%d/%m/%Y %H:%M:%S')}\n"
         text_frame = ttk.Frame(preview_window, padding=10)
@@ -1804,20 +2312,22 @@ def calcolo_mutuo_prestito(self):
                 residuo_iniziale > 1000000 or mesi_rimanenti > 600 or tasso_annuo > 25):
                 msg = ("Controlla i dati inseriti:\n"
                        "- Il debito deve essere tra 1 e 1.000.000 €\n"
-                       "- I mesi devono essere tra 1 e 600\n"
+                       "- Le rate devono essere tra 1 e 600\n"
                        "- Il tasso deve essere tra 0% e 25%")
                 self.show_custom_warning("Dati non validi", msg)
                 return
             if extra_subito > residuo_iniziale:
                 self.show_custom_warning("Attenzione", "L'Abbattimento Iniziale non può superare il debito residuo.")
                 return
-            if rata_originale <= (residuo_iniziale * (tasso_annuo/100/12)) + 0.01:
-                self.show_custom_warning("Errore Calcolo", "La rata è troppo bassa per coprire gli interessi mensili!")
+            if rata_originale <= (residuo_iniziale * (tasso_annuo/100/12) * (3 if combo_k_periodo.get() == "Trimestrale" else 1)) + 0.01:
+                self.show_custom_warning("Errore Calcolo", "La rata è troppo bassa per coprire gli interessi!")
                 return
             mese_versamento = int(combo_k_mese.get())
             strategia = combo_k_strategia.get()
             self.killer_strategia_usata = strategia
-            tasso_mensile = tasso_annuo / 100 / 12
+            per = 3 if combo_k_periodo.get() == "Trimestrale" else 1
+            rate_anno = 12 // per
+            tasso_mensile = tasso_annuo / 100 / 12 * per
             interessi_teorici_standard = (rata_originale * mesi_rimanenti) - residuo_iniziale
             debito = residuo_iniziale
             tot_versato_killer = 0
@@ -1830,24 +2340,34 @@ def calcolo_mutuo_prestito(self):
             mese_corrente = 0
             while debito > 0.01 and mese_corrente < 600:
                 mese_corrente += 1
-                m_rata = (oggi.month + mese_corrente - 1) % 12 + 1
-                a_rata = oggi.year + (oggi.month + mese_corrente - 1) // 12
+                m_rata = (oggi.month + mese_corrente * per - 1) % 12 + 1
+                a_rata = oggi.year + (oggi.month + mese_corrente * per - 1) // 12
+                mese_extra = (m_rata - mese_versamento) % 12 < per
                 giorno_rata = min(oggi.day, 28)
                 data_str = f"{giorno_rata:02d}-{m_rata:02d}-{a_rata}"
+                if k_sel["data"]:
+                    from moduli.finanziamenti import _aggiungi_mesi
+                    data_rata = _aggiungi_mesi(k_sel["data"], (mese_corrente - 1) * per)
+                    m_rata, data_str = data_rata.month, data_rata.strftime("%d-%m-%Y")
+                    mese_extra = (m_rata - mese_versamento) % 12 < per
 
-                if not extra_subito_applicato and m_rata == mese_versamento:
+                if not extra_subito_applicato and mese_extra:
                     abbattimento = min(extra_subito, debito)
                     debito -= abbattimento
                     tot_versato_killer += abbattimento
                     tree_k_piano.insert("", "end", values=(
                         f"Anticipo ({data_str})",
+                        "0,00 €",
                         f"{_fmt_it(abbattimento)} €",
                         f"{_fmt_it(abbattimento)} €",
-                        "0.00 €",
+                        f"{_fmt_it(abbattimento)} €",
+                        "0,00 €",
                         f"{_fmt_it(debito)} €"
                     ), tags=('extra_row',))
                     self.killer_stats.append({
                         'mese': f"Anticipo ({data_str})",
+                        'rata': 0,
+                        'extra': abbattimento,
                         'versato': abbattimento,
                         'quota_cap': abbattimento,
                         'quota_int': 0,
@@ -1865,7 +2385,7 @@ def calcolo_mutuo_prestito(self):
                 interessi_mese = debito * tasso_mensile
                 tot_interessi_killer += interessi_mese
                 risparmio_rate_anno_corrente += (rata_originale - rata_corrente)
-                versamento_extra = extra_annuo if (m_rata == mese_versamento) else 0
+                versamento_extra = extra_annuo if mese_extra else 0
                 rata_mese_corrente = rata_corrente
                 if versamento_extra > 0 and strategia == "Ricalcola Rata":
                     m_res = mesi_rimanenti - mese_corrente
@@ -1889,9 +2409,13 @@ def calcolo_mutuo_prestito(self):
                     debito -= abb_eff
                     
                 tot_versato_killer += versato_reale
+                rata_pagata = min(rata_mese_corrente, versato_reale)
+                extra_pagato = versato_reale - rata_pagata
                 label_periodo = f"Rata {mese_corrente:>3} ({data_str})"
                 tree_k_piano.insert("", "end", values=(
                     label_periodo,
+                    f"{_fmt_it(rata_pagata)} €",
+                    f"{_fmt_it(extra_pagato)} €",
                     f"{_fmt_it(versato_reale)} €", 
                     f"{_fmt_it(abb_eff)} €", 
                     f"{_fmt_it(interessi_mese)} €", 
@@ -1899,24 +2423,36 @@ def calcolo_mutuo_prestito(self):
                 ), tags=('extra_row' if versamento_extra > 0 else ''))
                 self.killer_stats.append({
                     'mese': label_periodo,
+                    'rata': rata_pagata,
+                    'extra': extra_pagato,
                     'versato': versato_reale, 
                     'quota_cap': abb_eff, 
                     'quota_int': interessi_mese, 
                     'residuo': max(debito, 0)
                 })
-                if mese_corrente % 12 == 0 or debito <= 0:
+                if mese_corrente % rate_anno == 0 or debito <= 0:
                     self.killer_annuali.append({
-                        'anno': (mese_corrente + 11) // 12,
+                        'anno': (mese_corrente + rate_anno - 1) // rate_anno,
                         'risparmio_rate': risparmio_rate_anno_corrente,
                         'sforzo_netto': extra_annuo - risparmio_rate_anno_corrente if extra_annuo > 0 else 0
                     })
                     risparmio_rate_anno_corrente = 0
                     if debito <= 0: break
+            tree_k_piano.insert("", "end", tags=('total_row',), values=(
+                "TOTALE",
+                *(f"{_fmt_it(sum(x[c] for x in self.killer_stats))} €" for c in ('rata', 'extra', 'versato', 'quota_cap', 'quota_int')),
+                "-"
+            ))
+            tree_k_piano.tag_configure('total_row', font=('Arial', 10, 'bold'))
             oggi = datetime.date.today()
-            anno_f = oggi.year + (oggi.month + mese_corrente - 1) // 12
-            mese_f = (oggi.month + mese_corrente - 1) % 12 + 1
+            anno_f = oggi.year + (oggi.month + mese_corrente * per - 1) // 12
+            mese_f = (oggi.month + mese_corrente * per - 1) % 12 + 1
             mesi_ita = ["", "Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", 
                         "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"]
+            if k_sel["data"]:
+                from moduli.finanziamenti import _aggiungi_mesi
+                data_fine_k = _aggiungi_mesi(k_sel["data"], (mese_corrente - 1) * per)
+                anno_f, mese_f = data_fine_k.year, data_fine_k.month
             freedom_date = f"{mesi_ita[mese_f]} {anno_f}"
             risparmio_interessi = interessi_teorici_standard - tot_interessi_killer
             tree_k_piano.tag_configure('extra_row', background='#e1f5fe')
@@ -1925,13 +2461,16 @@ def calcolo_mutuo_prestito(self):
                 'tot_interessi': tot_interessi_killer,
                 'interessi_senza_killer': interessi_teorici_standard,
                 'risparmio': risparmio_interessi,
-                'mesi_risparmiati': mesi_rimanenti - mese_corrente,
+                'mesi_risparmiati': (mesi_rimanenti - mese_corrente) * per,
+                'periodo': per,
+                'prima_rata': k_sel["data"],
+                'rate': mese_corrente,
                 'freedom_date': freedom_date,
                 'strategia': strategia
             }
             testo_risultato = (
                 f"Strategia: {strategia}  📅 Termine: {freedom_date.upper()}\n"
-                f"🎯 Estinzione in {mese_corrente} Mesi (Risparmiati {self.killer_totali['mesi_risparmiati']} mesi)\n"
+                f"🎯 Estinzione in {mese_corrente} rate {'trimestrali' if per == 3 else 'mensili'} (Risparmiati {self.killer_totali['mesi_risparmiati']} mesi)\n"
                 f"💰 Tot. Versato: {_fmt_it(tot_versato_killer)} €  📉 Interessi: {_fmt_it(tot_interessi_killer)} €  🚀 Risparmio: {_fmt_it(max(0, risparmio_interessi))} €"
             )
             lbl_k_risultato.config(text=testo_risultato, foreground="#2e7d32")
@@ -1964,13 +2503,13 @@ def calcolo_mutuo_prestito(self):
                     tree.column("s", width=140, anchor="e")
                     oggi = datetime.date.today()
                     if ex_s > 0:
-                            tree.insert("", "end", values=("ANTICIPO", f"{oggi.year}", f"{_fmt_it(ex_s)} €", "0.00 €", f"{_fmt_it(ex_s)} €"), tags=("evidenza",))
+                            tree.insert("", "end", values=("ANTICIPO", f"{oggi.year}", f"{_fmt_it(ex_s)} €", "0,00 €", f"{_fmt_it(ex_s)} €"), tags=("evidenza",))
                     for r in lista_dati:
                             data_target = oggi + datetime.timedelta(days=int(r['anno'] * 12 * 30.44))
                             tree.insert("", "end", values=(f"Anno {r['anno']}", f"{data_target.year}", f"{_fmt_it(ex_val)} €", f"{_fmt_it(r['risparmio_rate'])} €", f"{_fmt_it(r['sforzo_netto'])} €"))
                     if self.killer_stats:
                             ultima_riga = self.killer_stats[-1]
-                            data_fine = oggi + datetime.timedelta(days=int(len(self.killer_stats) * 30.44))
+                            data_fine = oggi + datetime.timedelta(days=int(self.killer_totali['rate'] * self.killer_totali['periodo'] * 30.44))
                             tree.tag_configure("saldo", background="#D4EDDA", foreground="#155724")
                             tree.tag_configure("evidenza", background="#FFF9C4", foreground="#856404")
                             tree.insert("", "end", values=("ESTINZIONE", f"{data_fine.year}", f"{_fmt_it(ultima_riga['versato'])} €", "---", f"{_fmt_it(ultima_riga['versato'])} €"), tags=("saldo",))
@@ -1988,6 +2527,38 @@ def calcolo_mutuo_prestito(self):
         except Exception as e:
             self.show_custom_warning("Errore", f"Controlla i dati: {str(e)}")
             
+    def killer_calcola():
+        scelta = combo_k_strategia.get()
+        self.killer_confronto = None
+        calcola_ammortamento_killer()
+        if not self.killer_stats or scelta not in STRATEGIE_KILLER:
+            return
+        confronto = {}
+        for nome in [n for n in STRATEGIE_KILLER if n != scelta] + [scelta]:
+            combo_k_strategia.set(nome)
+            calcola_ammortamento_killer()
+            t, righe = self.killer_totali, self.killer_stats
+            confronto[nome] = {"fine": t["freedom_date"], "rate": t["rate"],
+                               "rata": righe[-2 if len(righe) > 1 else -1]["rata"],
+                               "extra": sum(x["extra"] for x in righe), "interessi": t["tot_interessi"],
+                               "risparmio": t["risparmio"], "versato": t["tot_versato"]}
+        self.killer_confronto = confronto
+        lbl_k_risultato.config(text=lbl_k_risultato.cget("text") + "\n" + " ".join(STRATEGIE_KILLER[scelta][:2]) + "\n" + " ".join(STRATEGIE_KILLER[scelta][2:]))
+
+    def _k_popup_strategie(e):
+        x, y = e.x_root, e.y_root
+
+        def _posiziona(lw, lh):
+            px = x + 15 if x + 15 + lw <= root.winfo_screenwidth() else x - lw - 15
+            py = y + 10 if y + 10 + lh <= root.winfo_screenheight() else y - lh - 10
+            return max(px, 0), max(py, 0)
+        esegui_disegno_ricco(self, _contenuto_strategie(combo_k_strategia.get(),
+                             getattr(self, "killer_confronto", None)), x, y, _posiziona)
+
+    def _k_popup_chiudi(_e=None):
+        if self.tooltip_win and self.tooltip_win.winfo_exists():
+            self.tooltip_win.withdraw()
+
     def reset_killer():
         ent_k_residuo.delete(0, tk.END)
         ent_k_mesi.delete(0, tk.END)
@@ -1996,12 +2567,16 @@ def calcolo_mutuo_prestito(self):
         ent_k_extra_annuo.delete(0, tk.END)
         ent_k_extra_subito.delete(0, tk.END)
         combo_k_mese.set("1")
+        combo_k_periodo.set("Mensile")
+        k_sel["data"] = None
+        lbl_k_piano.config(text="")
         combo_k_strategia.set("Ricalcola Rata")
         for row in tree_k_piano.get_children():
             tree_k_piano.delete(row)
         lbl_k_risultato.config(text="Pronto per il calcolo")
         self.killer_stats = []
         self.killer_annuali = []
+        self.killer_confronto = None
         btn_vidi_sforzo.config(foreground="gray", cursor="arrow")
         btn_vidi_sforzo.unbind("<Button-1>")
     self.killer_stats = []
@@ -2025,6 +2600,7 @@ def calcolo_mutuo_prestito(self):
     root.bind("<Escape>", lambda e: (self.after(0, self.imp_entry.focus_set), root.destroy()))
     pass
     self.tutti_i_risultati = [None] * 6
+    self.sim_base_idx = None
     self.rata_sostenibile_risultato = None
     notebook = ttk.Notebook(root)
     notebook.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
@@ -2042,43 +2618,65 @@ def calcolo_mutuo_prestito(self):
         sub_notebook.add(simulazioni_frame, image=img_tab_inserimento, text="  Inserimento  ", compound="left")
     else:
         sub_notebook.add(simulazioni_frame, text="Inserimento")
-    titoli_simulazioni = ["Scenario", "Capitale (€)", "Durata (anni)", "Tasso (%)", "Spese Incasso (€)", "Ammort. Extra (€)", "N° Rate", "Tasso Mensile", "Rata Mensile", "Interessi Totali", "Costo Totale", "Risparmio Interessi"]
+    titoli_simulazioni = ["Scenario", "Capitale (€)", "Durata", "Tasso (%)", "Spese Inc. (€)", "Extra (€)", "Costi Iniz. (€)", "N° Rate", "Rata Mensile", "Int./Cap.", "Interessi Tot.", "Costo Totale", "Risparmio", "Duplica"]
+    intestazioni_sim = []
     for i, titolo in enumerate(titoli_simulazioni):
-        ttk.Label(simulazioni_frame, text=titolo, font=("Arial", 9, "bold")).grid(row=0, column=i, padx=5, pady=5, sticky="w")
+        lbl_t = ttk.Label(simulazioni_frame, text=titolo, font=("Arial", 9, "bold"))
+        lbl_t.grid(row=0, column=i, padx=3, pady=5, sticky="w")
+        intestazioni_sim.append(lbl_t)
+    lbl_head_risp = intestazioni_sim[12]
     entry_scenari, lbl_scenari_risultati = [], []
     for i in range(6):
         entry_row, lbl_row = [], []
         ttk.Label(simulazioni_frame, text=f"Simulazione {i+1}").grid(row=i+1, column=0, pady=5, sticky="w")
-        entry_capitale_scen = ttk.Entry(simulazioni_frame, width=9); entry_capitale_scen.grid(row=i+1, column=1, padx=5); entry_row.append(entry_capitale_scen)
-        entry_durata_scen = ttk.Entry(simulazioni_frame, width=9); entry_durata_scen.grid(row=i+1, column=2, padx=5); entry_row.append(entry_durata_scen)
-        entry_tasso_scen = ttk.Entry(simulazioni_frame, width=5); entry_tasso_scen.grid(row=i+1, column=3, padx=5); entry_row.append(entry_tasso_scen)
-        entry_spese_scen = ttk.Entry(simulazioni_frame, width=9); entry_spese_scen.grid(row=i+1, column=4, padx=5); entry_row.append(entry_spese_scen)
-        entry_ammortamento_extra_scen = ttk.Entry(simulazioni_frame, width=9); entry_ammortamento_extra_scen.grid(row=i+1, column=5, padx=5); entry_row.append(entry_ammortamento_extra_scen)
-        lbl_rate_scen = ttk.Label(simulazioni_frame, text="N/A", width=5, anchor="w"); lbl_rate_scen.grid(row=i+1, column=6, padx=5); lbl_row.append(lbl_rate_scen)
-        lbl_tasso_mensile_scen = ttk.Label(simulazioni_frame, text="N/A", width=9, anchor="w"); lbl_tasso_mensile_scen.grid(row=i+1, column=7, padx=5); lbl_row.append(lbl_tasso_mensile_scen)
-        lbl_rata_scen = ttk.Label(simulazioni_frame, text="N/A", width=12, anchor="w"); lbl_rata_scen.grid(row=i+1, column=8, padx=5); lbl_row.append(lbl_rata_scen)
-        lbl_interessi_scen = ttk.Label(simulazioni_frame, text="N/A", width=12, anchor="w"); lbl_interessi_scen.grid(row=i+1, column=9, padx=5); lbl_row.append(lbl_interessi_scen)
-        lbl_costo_totale = ttk.Label(simulazioni_frame, text="N/A", width=12, anchor="w"); lbl_costo_totale.grid(row=i+1, column=10, padx=5); lbl_row.append(lbl_costo_totale)
-        lbl_risparmiati_scen = ttk.Label(simulazioni_frame, text="N/A", width=15, anchor="w", font=("Arial", 9, "bold")); lbl_risparmiati_scen.grid(row=i+1, column=11, padx=5); lbl_row.append(lbl_risparmiati_scen)
+        for c, larg in enumerate((9, 7, 5, 7, 8, 8)):
+            ent = ttk.Entry(simulazioni_frame, width=larg)
+            ent.grid(row=i+1, column=c+1, padx=3)
+            ent.bind("<FocusOut>", _sim_auto_ricalcolo, add="+")
+            ent.bind("<Return>", _sim_auto_ricalcolo, add="+")
+            entry_row.append(ent)
+        for c, (larg, grassetto) in enumerate(((5, False), (11, False), (7, False), (11, False), (11, False), (14, True))):
+            kw = {"font": ("Arial", 9, "bold")} if grassetto else {}
+            lbl = ttk.Label(simulazioni_frame, text="N/A", width=larg, anchor="w", **kw)
+            lbl.grid(row=i+1, column=7+c, padx=3)
+            lbl_row.append(lbl)
+        img_dup = self.icone_gui.get("anagrafica")
+        btn_dup = ttk.Label(simulazioni_frame, image=img_dup or "", text="" if img_dup else "⧉",
+                            cursor="hand2", anchor="center")
+        btn_dup.grid(row=i+1, column=13, padx=3)
+        btn_dup.bind("<Button-1>", lambda e, k=i: _duplica_riga(k))
         entry_scenari.append(entry_row)
         lbl_scenari_risultati.append(lbl_row)
     img_simula = self.icone_gui.get("stampa")
     btn_calcola_simulazioni = ttk.Label(simulazioni_frame, compound="left", image=img_simula, text=" Calcola Tutte le Simulazioni" if img_simula else "📄 Calcola Tutte le Simulazioni", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
-    btn_calcola_simulazioni.grid(row=7, column=0, columnspan=11, pady=10)
+    btn_calcola_simulazioni.grid(row=7, column=0, columnspan=7, pady=10)
     btn_calcola_simulazioni.bind("<Button-1>", lambda e: calcola_tutte_simulazioni())
     img_reset = self.icone_gui.get("reset")
     btn_reset_simulazioni = ttk.Label(simulazioni_frame, compound="left", image=img_reset, text=" Reset" if not img_reset else "", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(5, 5))
-    btn_reset_simulazioni.grid(row=7, column=7, pady=10, padx=5)
+    btn_reset_simulazioni.grid(row=7, column=7, columnspan=3, pady=10, padx=5)
     btn_reset_simulazioni.bind("<Button-1>", lambda e: resetta_tutti_i_campi_simulazione())
+    img_sim_fin = self.icone_gui.get("home")
+    btn_sim_fin = ttk.Label(simulazioni_frame, compound="left", image=img_sim_fin,
+                            text=" Usa un mio finanziamento…" if img_sim_fin else "🏠 Usa un mio finanziamento…",
+                            background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
+    btn_sim_fin.grid(row=8, column=0, columnspan=4, pady=(0, 4))
+    btn_sim_fin.bind("<Button-1>", lambda e: _sim_scegli_finanziamento())
+    lbl_sim_fin = ttk.Label(simulazioni_frame, text="")
+    lbl_sim_fin.grid(row=8, column=4, columnspan=10, sticky="w", padx=5)
+    lbl_sim_legenda = ttk.Label(simulazioni_frame, text="", font=("Arial", 9, "bold"), foreground="green")
+    lbl_sim_legenda.grid(row=9, column=0, columnspan=14, sticky="w", padx=5, pady=(4, 0))
+    ttk.Label(simulazioni_frame, foreground="gray",
+              text="Durata: anni (anche decimali, es. 7,5) oppure mesi con la m (es. 90m).   «Duplica» copia la riga nella prima simulazione libera.   "
+                   "Il risparmio è calcolato rispetto alla prima simulazione compilata.").grid(row=10, column=0, columnspan=14, sticky="w", padx=5, pady=(2, 0))
     analisi_frame = ttk.Frame(sub_notebook, padding=10)
     img_tab_analisi = self.icone_gui.get("report")
     if img_tab_analisi:
         sub_notebook.add(analisi_frame, image=img_tab_analisi, text="  Riepilogo Analisi  ", compound="left")
     else:
         sub_notebook.add(analisi_frame, text="Riepilogo Analisi")
-    tree_analisi = ttk.Treeview(analisi_frame, columns=("Scenario", "Capitale", "Durata", "Tasso", "Ammortamento Extra", "Rata Mensile", "Importo Totale", "Interessi Totali", "Risparmio Interessi"), show="headings")
+    tree_analisi = ttk.Treeview(analisi_frame, columns=("Scenario", "Capitale", "Durata", "Tasso", "TAEG indicativo", "Ammortamento Extra", "Costi Iniziali", "Rata Mensile", "Costo Totale", "Interessi Totali", "Risparmio Interessi"), show="headings")
     tree_analisi.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-    headings = {"Scenario": 120, "Capitale": 120, "Durata": 150, "Tasso": 80, "Ammortamento Extra": 140, "Rata Mensile": 120, "Importo Totale": 150, "Interessi Totali": 120, "Risparmio Interessi": 140}
+    headings = {"Scenario": 100, "Capitale": 100, "Durata": 150, "Tasso": 70, "TAEG indicativo": 110, "Ammortamento Extra": 130, "Costi Iniziali": 100, "Rata Mensile": 100, "Costo Totale": 120, "Interessi Totali": 110, "Risparmio Interessi": 140}
     for col, width in headings.items():
         tree_analisi.heading(col, text=col)
         tree_analisi.column(col, width=width, anchor="center")
@@ -2086,6 +2684,21 @@ def calcolo_mutuo_prestito(self):
     for i in range(6):
         tree, label = crea_tab_piano_ammortamento(sub_notebook, f"Simulazione {i+1}")
         trees_piani.append(tree); labels_piani.append(label)
+    confronto_frame = ttk.Frame(sub_notebook, padding=10)
+    img_tab_confronto = self.icone_gui.get("grafico_linea")
+    if img_tab_confronto:
+        sub_notebook.add(confronto_frame, image=img_tab_confronto, text="  Confronto  ", compound="left")
+    else:
+        sub_notebook.add(confronto_frame, text="Confronto")
+    confronto_frame.grid_columnconfigure(0, weight=1)
+    confronto_frame.grid_columnconfigure(1, weight=1)
+    confronto_frame.grid_rowconfigure(0, weight=1)
+    cv_conf_rata = tk.Canvas(confronto_frame, bg=self.COLOR_TOPLEVEL, highlightthickness=0)
+    cv_conf_rata.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+    cv_conf_costo = tk.Canvas(confronto_frame, bg=self.COLOR_TOPLEVEL, highlightthickness=0)
+    cv_conf_costo.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
+    cv_conf_rata.bind("<Configure>", _disegna_confronto)
+    cv_conf_costo.bind("<Configure>", _disegna_confronto)
     rata_sost_frame = ttk.Frame(notebook, padding=10)
     img_tab_rata_sost = self.icone_gui.get("calcolatrice")
     if img_tab_rata_sost:
@@ -2102,6 +2715,8 @@ def calcolo_mutuo_prestito(self):
     ent_rs_tasso = ttk.Entry(rs_input_frame, width=8); ent_rs_tasso.grid(row=0, column=5, padx=5, pady=2)
     ttk.Label(rs_input_frame, text="Spese Mensili incluse nella rata (€):").grid(row=1, column=0, padx=5, sticky="w")
     ent_rs_spese = ttk.Entry(rs_input_frame, width=12); ent_rs_spese.grid(row=1, column=1, padx=5, pady=2)
+    var_rs_detrai = tk.BooleanVar(value=True)
+    ttk.Checkbutton(rs_input_frame, text="Detrai le rate dei miei finanziamenti in corso", variable=var_rs_detrai).grid(row=1, column=2, columnspan=4, padx=5, sticky="w")
     img_rs_calcola = self.icone_gui.get("aggiungi")
     btn_rs_calcola = ttk.Label(rs_input_frame, compound="left", image=img_rs_calcola, text=" Calcola Capitale Massimo" if img_rs_calcola else "🏠 Calcola Capitale Massimo", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
     btn_rs_calcola.grid(row=2, column=0, columnspan=4, pady=10)
@@ -2131,9 +2746,18 @@ def calcolo_mutuo_prestito(self):
             if rata_disp <= 0 or anni_rs <= 0 or tasso_rs < 0:
                 self.show_custom_warning("Attenzione", "Rata, durata e tasso devono essere valori positivi.")
                 return
-            rata_capitale = rata_disp - spese_rs
+            rate_in_corso = 0.0
+            if var_rs_detrai.get():
+                try:
+                    rate_in_corso = float(_fin_elenco(self)["totali"]["rata_mensile"] or 0.0)
+                except Exception:
+                    rate_in_corso = 0.0
+            rata_capitale = rata_disp - rate_in_corso - spese_rs
             if rata_capitale <= 0:
-                self.show_custom_warning("Attenzione", "La rata sostenibile deve essere maggiore delle spese mensili.")
+                if rate_in_corso > 0:
+                    self.show_custom_warning("Attenzione", f"Le rate dei tuoi finanziamenti in corso ({_fmt_it(rate_in_corso)} € al mese) e le spese assorbono tutta la rata sostenibile.")
+                else:
+                    self.show_custom_warning("Attenzione", "La rata sostenibile deve essere maggiore delle spese mensili.")
                 return
             mesi_rs = anni_rs * 12
             tasso_mensile_rs = tasso_rs / 100 / 12
@@ -2144,11 +2768,13 @@ def calcolo_mutuo_prestito(self):
             lbl_rs_risultato.config(
                 text=f"💰 Capitale Massimo Finanziabile: {_fmt_it(capitale_max)} €   "
                      f"(rata {_fmt_it(rata_disp)} € su {anni_rs} anni al {_fmt_it(tasso_rs)} %)"
+                     + (f"   -   già in corso: {_fmt_it(rate_in_corso)} € al mese, rata libera {_fmt_it(rata_disp - rate_in_corso)} €" if rate_in_corso > 0 else "")
             )
             popola_piano(tree_rs_piano, capitale_max, anni_rs, mesi_rs, rata_capitale,
                          spese_rs, tasso_mensile_rs, lbl_rs_dettaglio)
             self.rata_sostenibile_risultato = {
                 'rata_disp': rata_disp,
+                'rate_in_corso': rate_in_corso,
                 'anni': anni_rs,
                 'mesi': mesi_rs,
                 'tasso': tasso_rs,
@@ -2162,6 +2788,7 @@ def calcolo_mutuo_prestito(self):
         ent_rs_anni.delete(0, tk.END)
         ent_rs_tasso.delete(0, tk.END)
         ent_rs_spese.delete(0, tk.END)
+        var_rs_detrai.set(True)
         for row in tree_rs_piano.get_children():
             tree_rs_piano.delete(row)
         lbl_rs_risultato.config(text="Inserisci i dati e calcola")
@@ -2179,11 +2806,11 @@ def calcolo_mutuo_prestito(self):
     k_input_frame.pack(fill=tk.X, pady=5)
     ttk.Label(k_input_frame, text="Debito Residuo (€):").grid(row=0, column=0, padx=5, sticky="w")
     ent_k_residuo = ttk.Entry(k_input_frame, width=12); ent_k_residuo.grid(row=0, column=1, padx=5, pady=2)
-    ttk.Label(k_input_frame, text="Mesi Rimanenti:").grid(row=0, column=2, padx=5, sticky="w")
+    ttk.Label(k_input_frame, text="Rate Rimanenti:").grid(row=0, column=2, padx=5, sticky="w")
     ent_k_mesi = ttk.Entry(k_input_frame, width=8); ent_k_mesi.grid(row=0, column=3, padx=5, pady=2)
     ttk.Label(k_input_frame, text="Tasso Annuo (%):").grid(row=0, column=4, padx=5, sticky="w")
     ent_k_tasso = ttk.Entry(k_input_frame, width=8); ent_k_tasso.grid(row=0, column=5, padx=5, pady=2)
-    ttk.Label(k_input_frame, text="Rata Mensile Attuale (€):").grid(row=0, column=6, padx=5, sticky="w")
+    ttk.Label(k_input_frame, text="Rata Attuale (€):").grid(row=0, column=6, padx=5, sticky="w")
     ent_k_rata = ttk.Entry(k_input_frame, width=12); ent_k_rata.grid(row=0, column=7, padx=5, pady=2)
     ttk.Label(k_input_frame, text="Extra Annuale (€):").grid(row=1, column=0, padx=5, sticky="w")
     ent_k_extra_annuo = ttk.Entry(k_input_frame, width=12); ent_k_extra_annuo.grid(row=1, column=1, padx=5, pady=2)
@@ -2193,10 +2820,64 @@ def calcolo_mutuo_prestito(self):
     combo_k_mese = ttk.Combobox(k_input_frame, values=[str(i) for i in range(1, 13)], width=5, style="Border.TCombobox"); combo_k_mese.set("12"); combo_k_mese.grid(row=1, column=5, padx=5, pady=2)
     ttk.Label(k_input_frame, text="Strategia:").grid(row=1, column=6, padx=5, sticky="w")
     combo_k_strategia = ttk.Combobox(k_input_frame, values=["Mantieni Rata", "Ricalcola Rata"], width=15, style="Border.TCombobox"); combo_k_strategia.set("Ricalcola Rata"); combo_k_strategia.grid(row=1, column=7, padx=5, pady=2)
+    ttk.Label(k_input_frame, text="Periodicità:").grid(row=2, column=0, padx=5, sticky="w")
+    combo_k_periodo = ttk.Combobox(k_input_frame, values=["Mensile", "Trimestrale"], width=11, state="readonly", style="Border.TCombobox"); combo_k_periodo.set("Mensile"); combo_k_periodo.grid(row=2, column=1, padx=5, pady=2)
     img_killer = self.icone_gui.get("aggiungi")
     btn_killer = ttk.Label(k_input_frame, compound="left", image=img_killer, text=" Calcola Piano Killer" if img_killer else "🚀 Calcola Piano Killer", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
-    btn_killer.grid(row=2, column=0, columnspan=4, pady=10)
-    btn_killer.bind("<Button-1>", lambda e: calcola_ammortamento_killer())
+    btn_killer.grid(row=2, column=2, columnspan=2, pady=10)
+    btn_killer.bind("<Button-1>", lambda e: killer_calcola())
+    k_sel = {"data": None}
+    img_k_piani = self.icone_gui.get("home")
+    btn_k_piani = ttk.Label(k_input_frame, compound="left", image=img_k_piani,
+                            text=" Usa un mio finanziamento…" if img_k_piani else "🏠 Usa un mio finanziamento…",
+                            background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
+    btn_k_piani.grid(row=3, column=0, columnspan=3, pady=(0, 4))
+    lbl_k_piano = ttk.Label(k_input_frame, text="")
+    lbl_k_piano.grid(row=3, column=3, columnspan=5, sticky="w", padx=5)
+
+    def _k_carica(f, st):
+        oggi = datetime.date.today()
+        tasso = float(f["tasso"])
+        for ev in sorted(f.get("variazioni") or [], key=lambda x: str(x.get("data"))):
+            if ev.get("tipo") == "tasso" and str(ev.get("data")) <= oggi.isoformat():
+                tasso = float(ev["valore"])
+        per = st["periodo"]
+        rata = st["rata_periodo"] - float(f.get("spese") or 0.0) * per
+        for ent, val in ((ent_k_residuo, f"{st['residuo']:.2f}"), (ent_k_mesi, str(st["rate_rimaste"])),
+                         (ent_k_tasso, f"{tasso:g}"), (ent_k_rata, f"{rata:.2f}")):
+            ent.delete(0, tk.END)
+            ent.insert(0, val.replace(".", ","))
+        combo_k_periodo.set("Trimestrale" if per == 3 else "Mensile")
+        k_sel["data"] = datetime.datetime.strptime(st["prossima_data"], "%d-%m-%Y").date()
+        lbl_k_piano.config(text=f"{f.get('nome', '?')}  -  prossima rata {st['prossima_data']}")
+
+    def _k_scegli_piano():
+        from moduli.finanziamenti import _carica_fin, _status_fin
+        oggi = datetime.date.today()
+        attivi = []
+        for f in _carica_fin():
+            try:
+                res, err = _status_fin(f, oggi)
+            except Exception:
+                continue
+            if res and not err and res[0]["stato"] != "estinto":
+                attivi.append((f, res[0]))
+        if not attivi:
+            self.show_custom_warning("Nessun finanziamento", "Non ci sono finanziamenti attivi: inseriscili in «I miei finanziamenti».")
+            return
+        win = tk.Toplevel(root, bg=self.COLOR_TOPLEVEL)
+        win.title("Scegli il finanziamento")
+        win.transient(root)
+        win.bind("<Escape>", lambda e: win.destroy())
+        for f, st in attivi:
+            b = ttk.Label(win, text=f"{f.get('nome', '?')}  -  residuo {_it(st['residuo'])} €, fine {st['fine']}",
+                          background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
+            b.pack(fill=tk.X, padx=12, pady=4)
+            b.bind("<Button-1>", lambda e, f=f, st=st: (win.destroy(), _k_carica(f, st), killer_calcola()))
+        win.wait_visibility()
+        win.grab_set()
+
+    btn_k_piani.bind("<Button-1>", lambda e: _k_scegli_piano())
     img_sforzo = self.icone_gui.get("help")
     btn_vidi_sforzo = ttk.Label(k_input_frame, compound="left", image=img_sforzo, text=" Analisi Esborso" if img_sforzo else "💡 Analisi Esborso", background=self.COLOR_WIDGET_BG, foreground="gray", cursor="arrow", padding=(10, 5))
     btn_vidi_sforzo.grid(row=2, column=4, columnspan=4, pady=10)
@@ -2207,9 +2888,13 @@ def calcolo_mutuo_prestito(self):
        
     lbl_k_risultato = ttk.Label(killer_frame, text="Pronto per il calcolo", style="Verde.TLabel")
     lbl_k_risultato.pack(pady=5)
+    for _w in (combo_k_strategia, lbl_k_risultato):
+        _w.bind("<Enter>", _k_popup_strategie, add="+")
+        _w.bind("<Leave>", _k_popup_chiudi, add="+")
+        _w.bind("<Button-1>", _k_popup_chiudi, add="+")
     tree_k_frame = ttk.Frame(killer_frame)
     tree_k_frame.pack(fill=tk.BOTH, expand=True)
-    tree_k_piano = ttk.Treeview(tree_k_frame, columns=("Mese", "Versato", "Quota Capitale", "Quota Interessi", "Debito Residuo"), show="headings")
+    tree_k_piano = ttk.Treeview(tree_k_frame, columns=("Mese", "Rata", "Extra", "Totale", "Quota Capitale", "Quota Interessi", "Debito Residuo"), show="headings")
     tree_k_piano.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     for col in tree_k_piano["columns"]:
         tree_k_piano.heading(col, text=col)
@@ -2270,13 +2955,15 @@ def calcolo_mutuo_prestito(self):
         return piano
 
     def _sost_calcola_righe(entrate0, spese0, capitale, tasso, anni, orizzonte, inflazione, crescita,
-                             stress_on, stress_delta, stress_anno):
-        piano = _sost_piano_ammortamento(capitale, tasso, anni, stress_on, stress_delta, stress_anno)
+                             stress_on, stress_delta, stress_anno, rate_piani=None):
+        piano = [] if rate_piani else _sost_piano_ammortamento(capitale, tasso, anni, stress_on, stress_delta, stress_anno)
         righe = []
         for y in range(0, orizzonte + 1):
             entrate = entrate0 * (1 + crescita / 100) ** y
             spese = spese0 * (1 + inflazione / 100) ** y
-            if y == 0:
+            if rate_piani:
+                rata_anno = rate_piani[y] if y < len(rate_piani) else 0.0
+            elif y == 0:
                 rata_anno = piano[0][0] if piano else 0.0
             else:
                 i0 = (y - 1) * 12
@@ -2400,11 +3087,11 @@ def calcolo_mutuo_prestito(self):
     var_sost_spese, ent_sost_spese = _sost_campo_grid(
         0, 1, "Spese fisse (€)", sost_spese_default,
         tooltip=f"Spese fisse mensili, esclusa la rata. Media storica calcolata automaticamente dai movimenti registrati: {_fmt_it(sost_spese_media)} €. Modificabile.")
-    var_sost_capitale, _ = _sost_campo_grid(1, 0, "Finanziamento (€)", "180000",
+    var_sost_capitale, ent_sost_capitale = _sost_campo_grid(1, 0, "Finanziamento (€)", "180000",
         tooltip="Importo del finanziamento richiesto.")
-    var_sost_tasso, _ = _sost_campo_grid(1, 1, "Tasso annuo (%)", "3,2",
+    var_sost_tasso, ent_sost_tasso = _sost_campo_grid(1, 1, "Tasso annuo (%)", "3,2",
         tooltip="Tasso d'interesse annuo del finanziamento.")
-    var_sost_durata, _ = _sost_campo_grid(2, 0, "Durata (anni)", "25",
+    var_sost_durata, ent_sost_durata = _sost_campo_grid(2, 0, "Durata (anni)", "25",
         tooltip="Durata del piano di ammortamento.")
     var_sost_orizzonte, _ = _sost_campo_grid(
         2, 1, "Orizzonte (anni)", "10",
@@ -2439,6 +3126,77 @@ def calcolo_mutuo_prestito(self):
                                 background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR,
                                 cursor="hand2", padding=(10, 5), anchor="center")
     btn_sost_reset.grid(row=7, column=1, sticky="ew", padx=(6, 0), pady=(10, 4))
+
+    sost_sel = {"ids": [], "manuale": None}
+    img_sost_piani = self.icone_gui.get("home")
+    btn_sost_piani = ttk.Label(sost_grid, compound="left", image=img_sost_piani,
+                                text=" Usa i miei finanziamenti…" if img_sost_piani else "🏠 Usa i miei finanziamenti…",
+                                background=self.COLOR_WIDGET_BG,
+                                foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5), anchor="center")
+    btn_sost_piani.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(4, 2))
+    var_sost_incluse = tk.BooleanVar(value=True)
+    chk_sost_incluse = ttk.Checkbutton(sost_grid, text="Spese fisse già con queste rate", variable=var_sost_incluse,
+                                       state="disabled", command=lambda: sost_calcola())
+    chk_sost_incluse.grid(row=9, column=0, columnspan=2, sticky="w")
+    lbl_sost_piani = tk.Label(sost_grid, text="Simulazione manuale", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
+                              font=("Arial", 8), anchor="w", justify="left", wraplength=280)
+    lbl_sost_piani.grid(row=10, column=0, columnspan=2, sticky="ew")
+
+    def _sost_applica_selezione(ids):
+        campi = (var_sost_capitale, var_sost_tasso, var_sost_durata)
+        if ids and not sost_sel["ids"]:
+            sost_sel["manuale"] = [v.get() for v in campi]
+        elif not ids and sost_sel["ids"] and sost_sel["manuale"]:
+            for v, val in zip(campi, sost_sel["manuale"]):
+                v.set(val)
+        sost_sel["ids"] = ids
+        for ent in (ent_sost_capitale, ent_sost_tasso, ent_sost_durata):
+            ent.config(state="disabled" if ids else "normal")
+        chk_sost_incluse.config(state="normal" if ids else "disabled")
+        if not ids:
+            lbl_sost_piani.config(text="Simulazione manuale")
+
+    def _sost_scegli_piani():
+        from moduli.finanziamenti import _carica_fin, _status_fin
+        oggi = datetime.date.today()
+        attivi = []
+        for f in _carica_fin():
+            try:
+                res, err = _status_fin(f, oggi)
+            except Exception:
+                continue
+            if res and not err and res[0]["stato"] != "estinto":
+                attivi.append((f, res[0]))
+        if not attivi:
+            self.show_custom_warning("Nessun finanziamento", "Non ci sono finanziamenti attivi: inseriscili in «I miei finanziamenti».")
+            return
+        win = tk.Toplevel(root, bg=self.COLOR_TOPLEVEL)
+        win.title("Scegli i finanziamenti")
+        win.transient(root)
+        win.bind("<Escape>", lambda e: win.destroy())
+        scelte = []
+        for f, st in attivi:
+            var = tk.BooleanVar(value=f.get("id") in sost_sel["ids"])
+            ttk.Checkbutton(win, variable=var, text=f"{f.get('nome', '?')}  -  residuo {_it(st['residuo'])} €, fine {st['fine']}").pack(anchor="w", padx=12, pady=3)
+            scelte.append((f.get("id"), var))
+        barra = tk.Frame(win, bg=self.COLOR_TOPLEVEL)
+        barra.pack(pady=10, padx=12)
+
+        def conferma(ids):
+            win.destroy()
+            _sost_applica_selezione(ids)
+            sost_calcola()
+
+        for testo, cmd in (("Usa selezionati", lambda: conferma([i for i, v in scelte if v.get()])),
+                           ("Simulazione manuale", lambda: conferma([]))):
+            b = ttk.Label(barra, text=testo, background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR,
+                          cursor="hand2", padding=(10, 5))
+            b.pack(side=tk.LEFT, padx=5)
+            b.bind("<Button-1>", lambda e, c=cmd: c())
+        win.wait_visibility()
+        win.grab_set()
+
+    btn_sost_piani.bind("<Button-1>", lambda e: _sost_scegli_piani())
 
     sost_verdetto_frame = tk.Frame(sost_col_dx, bg=self.COLOR_WIDGET_BG,
                                     highlightbackground=self.TEXT_COLOR, highlightthickness=1)
@@ -2637,20 +3395,38 @@ def calcolo_mutuo_prestito(self):
         except ValueError:
             stress_anno = 1
 
+        dati_piani = None
+        spese_nette = spese0
+        if sost_sel["ids"]:
+            dati_piani, err = _sost_da_piani(sost_sel["ids"], datetime.date.today(), stress_on,
+                                             stress_delta, stress_anno)
+            if err:
+                self.show_custom_warning("Finanziamenti", err)
+                return
+            capitale, tasso, anni = dati_piani["residuo"], dati_piani["tasso"], dati_piani["anni"]
+            orizzonte = min(orizzonte, anni)
+            var_sost_capitale.set(_fmt_it(capitale))
+            var_sost_tasso.set(_fmt_it(tasso))
+            var_sost_durata.set(str(anni))
+            var_sost_orizzonte.set(str(orizzonte))
+            if var_sost_incluse.get():
+                spese_nette = max(0.0, spese0 - dati_piani["gia_pagate"])
+            lbl_sost_piani.config(text="Piani usati: " + ", ".join(dati_piani["nomi"]))
+
         errori = []
         if not (0 < entrate0 <= 50000):
             errori.append("le entrate nette mensili devono essere tra 1 e 50.000 €")
         if not (0 <= spese0 <= 50000):
             errori.append("le spese fisse mensili devono essere tra 0 e 50.000 €")
-        if not (0 < capitale <= 2000000):
+        if dati_piani is None and not (0 < capitale <= 2000000):
             errori.append("l'importo del finanziamento deve essere tra 1 e 2.000.000 €")
-        if not (0 <= tasso <= 30):
+        if dati_piani is None and not (0 <= tasso <= 30):
             errori.append("il tasso d'interesse annuo deve essere tra 0% e 30%")
         if not (0 <= inflazione <= 30):
             errori.append("la crescita annua del costo della vita deve essere tra 0% e 30%")
         if not (0 <= crescita <= 30):
             errori.append("la crescita annua del reddito deve essere tra 0% e 30%")
-        if not (1 <= anni <= 35):
+        if dati_piani is None and not (1 <= anni <= 35):
             errori.append("la durata del finanziamento deve essere tra 1 e 35 anni")
         if not (1 <= orizzonte <= anni):
             errori.append("l'orizzonte osservato deve essere tra 1 anno e la durata del piano")
@@ -2663,8 +3439,9 @@ def calcolo_mutuo_prestito(self):
             self.show_custom_warning("Valori non validi", "Correggi i seguenti campi:\n- " + "\n- ".join(errori))
             return
 
-        righe = _sost_calcola_righe(entrate0, spese0, capitale, tasso, anni, orizzonte, inflazione,
-                                     crescita, stress_on, stress_delta, stress_anno)
+        righe = _sost_calcola_righe(entrate0, spese_nette, capitale, tasso, anni, orizzonte, inflazione,
+                                     crescita, stress_on, stress_delta, stress_anno,
+                                     dati_piani["rate"] if dati_piani else None)
         primo, ultimo = righe[0], righe[-1]
 
         rank = {"g": 0, "y": 1, "r": 2}
@@ -2716,11 +3493,15 @@ def calcolo_mutuo_prestito(self):
             "anni": anni, "orizzonte": orizzonte, "inflazione": inflazione, "crescita": crescita,
             "stress_on": stress_on, "stress_delta": stress_delta, "stress_anno": stress_anno,
             "peggiore": peggiore,
+            "piani": dati_piani["nomi"] if dati_piani else [],
+            "spese_nette": spese_nette,
         }
         _sost_dati_grafico[0] = righe
         sost_frame.after(30, lambda: _sost_disegna_grafico(righe))
 
     def sost_reset():
+        _sost_applica_selezione([])
+        var_sost_incluse.set(True)
         var_sost_entrate.set(sost_entrate_default)
         var_sost_spese.set(sost_spese_default)
         var_sost_capitale.set("180000")

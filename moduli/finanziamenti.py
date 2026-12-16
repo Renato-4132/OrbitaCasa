@@ -242,7 +242,7 @@ def _cronostoria(f):
         return []
     out = [{"data": _data_it(datetime.date.fromisoformat(f["data_inizio"])), "titolo": "Inizio",
             "dettaglio": f"{f['capitale']:,.2f} € al {f['tasso']:.2f} % per {int(f['mesi'])} mesi".replace(",", "X").replace(".", ",").replace("X", "."),
-            "rata_prima": None, "rata_dopo": righe[0]["rata_base"] / _periodo(f), "debito": float(f["capitale"]),
+            "rata_prima": None, "rata_dopo": righe[0]["rata_base"], "debito": float(f["capitale"]),
             "fine": _data_it(righe[-1]["data"]), "int_totali": sum(r["int"] for r in righe)}]
     log = []
     _piano_fin(f, log)
@@ -254,8 +254,8 @@ def _cronostoria(f):
         if e_i or not r_i:
             continue
         out.append({"data": _data_it(e["data"]), "tipo": e["tipo"], "valore": e["valore"],
-                    "strategia": e["strategia"], "rata_prima": e["rata_prima"] / _periodo(f) + float(f.get("spese") or 0),
-                    "rata_dopo": e["rata_dopo"] / _periodo(f) + float(f.get("spese") or 0), "debito": e["debito_dopo"],
+                    "strategia": e["strategia"], "rata_prima": e["rata_prima"] + float(f.get("spese") or 0) * _periodo(f),
+                    "rata_dopo": e["rata_dopo"] + float(f.get("spese") or 0) * _periodo(f), "debito": e["debito_dopo"],
                     "debito_prima": e["debito_prima"], "fine": _data_it(r_i[-1]["data"]),
                     "int_totali": sum(r["int"] for r in r_i)})
     return out
@@ -660,6 +660,14 @@ def _fin_var_aggiungi(d):
     for x in lista:
         if x.get("id") == fid:
             var = x.setdefault("variazioni", [])
+            if d.get("indice") is not None:
+                try:
+                    i = int(d["indice"])
+                except (TypeError, ValueError):
+                    i = -1
+                if not 0 <= i < len(var):
+                    return {"ok": False, "errore": "Variazione non trovata."}, 404
+                del var[i]
             if len(var) >= MAX_VAR:
                 return {"ok": False, "errore": f"Massimo {MAX_VAR} variazioni per finanziamento."}, 400
             var.append({"data": data_var, "tipo": tipo, "valore": valore, "strategia": strategia})
