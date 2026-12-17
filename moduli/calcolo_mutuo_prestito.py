@@ -2191,8 +2191,9 @@ def calcolo_mutuo_prestito(self):
                     contenuto_testo += f"{'ANNO':<10} | {'ANNO SOLARE':<12} | {'Extra Previsto':>18} | {'Risparmio Rate':>18} | {'Impatto Reale':>20}\n"
                     contenuto_testo += "─"*117 + "\n"
                     anticipo_val = 0.0
-                    if self.killer_stats and "Anticipo" in str(self.killer_stats[0]['mese']):
-                        anticipo_val = self.killer_stats[0]['versato']
+                    riga_ant = next((x for x in self.killer_stats if "Anticipo" in str(x['mese'])), None)
+                    if riga_ant:
+                        anticipo_val = riga_ant['versato']
                         contenuto_testo += (
                             f"{'ANTICIPO':<10} | "
                             f"{oggi.year:<12} | "
@@ -2391,7 +2392,9 @@ def calcolo_mutuo_prestito(self):
                 _n_senza_extra += 1
                 _i = _d * tasso_mensile
                 interessi_teorici_standard += _i
-                _d = 0 if rata_originale - _i >= _d else _d - (rata_originale - _i)
+                _d -= rata_originale - _i
+                if _d < min(5, rata_originale * 0.05):
+                    _d = 0
             debito = residuo_iniziale
             tot_versato_killer = 0
             tot_interessi_killer = 0
@@ -2414,37 +2417,6 @@ def calcolo_mutuo_prestito(self):
                     m_rata, data_str = data_rata.month, data_rata.strftime("%d-%m-%Y")
                     mese_extra = (m_rata - mese_versamento) % 12 < per
 
-                if not extra_subito_applicato and mese_extra:
-                    abbattimento = min(extra_subito, debito)
-                    debito -= abbattimento
-                    tot_versato_killer += abbattimento
-                    tree_k_piano.insert("", "end", values=(
-                        f"Anticipo ({data_str})",
-                        "0,00 €",
-                        f"{_fmt_it(abbattimento)} €",
-                        f"{_fmt_it(abbattimento)} €",
-                        f"{_fmt_it(abbattimento)} €",
-                        "0,00 €",
-                        f"{_fmt_it(debito)} €"
-                    ), tags=('extra_row',))
-                    self.killer_stats.append({
-                        'mese': f"Anticipo ({data_str})",
-                        'rata': 0,
-                        'extra': abbattimento,
-                        'versato': abbattimento,
-                        'quota_cap': abbattimento,
-                        'quota_int': 0,
-                        'residuo': debito
-                    })
-                    extra_subito_applicato = True
-                    if strategia == "Ricalcola Rata":
-                        m_res = mesi_rimanenti - (mese_corrente - 1)
-                        if m_res > 0:
-                            if tasso_mensile > 0:
-                                rata_corrente = debito * (tasso_mensile * (1 + tasso_mensile) ** m_res) / ((1 + tasso_mensile) ** m_res - 1)
-                            else:
-                                rata_corrente = debito / m_res
-
                 interessi_mese = debito * tasso_mensile
                 tot_interessi_killer += interessi_mese
                 risparmio_rate_anno_corrente += (rata_originale - rata_corrente)
@@ -2462,7 +2434,7 @@ def calcolo_mutuo_prestito(self):
                         else:
                             rata_corrente = 0
                 abb_pot = (rata_mese_corrente - interessi_mese) + versamento_extra
-                if abb_pot >= debito:
+                if debito - abb_pot < min(5, rata_mese_corrente * 0.05):
                     versato_reale = debito + interessi_mese
                     abb_eff = debito
                     debito = 0
@@ -2493,6 +2465,37 @@ def calcolo_mutuo_prestito(self):
                     'quota_int': interessi_mese, 
                     'residuo': max(debito, 0)
                 })
+                if not extra_subito_applicato and mese_extra and debito > 0:
+                    abbattimento = min(extra_subito, debito)
+                    debito -= abbattimento
+                    tot_versato_killer += abbattimento
+                    tree_k_piano.insert("", "end", values=(
+                        f"Anticipo ({data_str})",
+                        "0,00 €",
+                        f"{_fmt_it(abbattimento)} €",
+                        f"{_fmt_it(abbattimento)} €",
+                        f"{_fmt_it(abbattimento)} €",
+                        "0,00 €",
+                        f"{_fmt_it(debito)} €"
+                    ), tags=('extra_row',))
+                    self.killer_stats.append({
+                        'mese': f"Anticipo ({data_str})",
+                        'rata': 0,
+                        'extra': abbattimento,
+                        'versato': abbattimento,
+                        'quota_cap': abbattimento,
+                        'quota_int': 0,
+                        'residuo': debito
+                    })
+                    extra_subito_applicato = True
+                    if strategia == "Ricalcola Rata":
+                        m_res = mesi_rimanenti - mese_corrente
+                        if m_res > 0:
+                            if tasso_mensile > 0:
+                                rata_corrente = debito * (tasso_mensile * (1 + tasso_mensile) ** m_res) / ((1 + tasso_mensile) ** m_res - 1)
+                            else:
+                                rata_corrente = debito / m_res
+
                 if mese_corrente % rate_anno == 0 or debito <= 0:
                     self.killer_annuali.append({
                         'anno': (mese_corrente + rate_anno - 1) // rate_anno,
@@ -2537,6 +2540,9 @@ def calcolo_mutuo_prestito(self):
                 f"💰 Tot. Versato: {_fmt_it(tot_versato_killer)} €  📉 Interessi: {_fmt_it(tot_interessi_killer)} €  🚀 Risparmio: {_fmt_it(max(0, risparmio_interessi))} €\n"
                 f"(senza extra: {_n_senza_extra} rate, {_fmt_it(interessi_teorici_standard)} € di interessi)"
             )
+            if not extra_subito_applicato:
+                testo_risultato += "\n⚠️ Anticipo NON applicato: il prestito si chiude prima di poterlo versare."
+                extra_subito = 0
             lbl_k_risultato.config(text=testo_risultato, foreground="#2e7d32")
             dati_per_pop = self.killer_annuali.copy()
             ex_val = extra_annuo
@@ -2620,7 +2626,7 @@ def calcolo_mutuo_prestito(self):
             calcola_ammortamento_killer()
             t, righe = self.killer_totali, self.killer_stats
             confronto[nome] = {"fine": t["freedom_date"], "rate": t["rate"],
-                               "rata": righe[-2 if len(righe) > 1 else -1]["rata"],
+                               "rata": ([x["rata"] for x in righe if x["rata"] > 0][-2:] or [0])[0],
                                "extra": sum(x["extra"] for x in righe), "interessi": t["tot_interessi"],
                                "risparmio": t["risparmio"], "versato": t["tot_versato"]}
         self.killer_confronto = confronto
