@@ -29,6 +29,10 @@ from moduli.finanziamenti import (
     _fin_elimina,
     _fin_var_aggiungi,
     _fin_var_elimina,
+    _fin_esporta,
+    _fin_riallinea,
+    _fin_elimina_esportate,
+    _fin_smarca,
     MAX_FIN,
     MAX_VAR,
     TIPI_VAR,
@@ -70,16 +74,32 @@ def _piano(capitale, mesi, tasso_mensile, spese, extra=0.0):
     return {"righe": righe, "tot_cap": tot_cap, "tot_int": tot_int, "tot_pagato": tot_pagato,
             "rata_base": rata_base}
 
-def _scenario(capitale, anni, tasso_annuo, spese, extra):
+def _taeg(netto, pagamento, mesi):
+    if netto <= 0 or pagamento <= 0 or mesi <= 0:
+        return None
+    if pagamento * mesi <= netto:
+        return 0.0
+    lo, hi = 0.0, 1.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        pv = pagamento * (1 - (1 + mid) ** -mesi) / mid
+        if pv > netto:
+            lo = mid
+        else:
+            hi = mid
+    return ((1 + (lo + hi) / 2) ** 12 - 1) * 100
+
+def _scenario(capitale, anni, tasso_annuo, spese, extra, costi=0.0):
     tm = tasso_annuo / 100 / 12
-    mesi = anni * 12
+    mesi = int(round(anni * 12))
     debito = capitale - extra
     rata_base = _rata_francese(debito, tm, mesi)
     interessi = rata_base * mesi - debito
     return {"capitale": capitale, "anni": anni, "mesi": mesi, "tasso": tasso_annuo, "tm": tm,
             "spese": spese, "extra": extra, "rata_base": rata_base,
             "rata_totale": rata_base + spese, "interessi": interessi,
-            "importo_totale": debito + interessi + spese * mesi + extra}
+            "importo_totale": debito + interessi + spese * mesi + extra + costi,
+            "costi": costi, "taeg": _taeg(debito - costi, rata_base + spese, mesi)}
 
 def _calcola_simulazioni(d):
     lista = d.get("scenari") or []
@@ -102,8 +122,8 @@ def _calcola_simulazioni(d):
         if extra > cap:
             out.append({"ok": False, "errore": "L'ammortamento extra non può essere maggiore del capitale."})
             continue
-        anni = int(anni_f)
-        sc = _scenario(cap, anni, tasso, spese, extra)
+        anni = round(anni_f, 2)
+        sc = _scenario(cap, anni, tasso, spese, extra, max(0.0, _num(s.get("costi"), 0.0)))
         if extra >= cap:
             out.append({"ok": False, "errore": "Con questo extra il debito è già estinto."})
             continue
@@ -145,10 +165,16 @@ def _calcola_rata_sostenibile(d):
 
 def _calcola_killer(d):
     oggi = datetime.date.today()
-    if _vuoto(d.get("residuo")) or _vuoto(d.get("mesi")) or _vuoto(d.get("tasso")):
-        return {"ok": False, "errore": "Compila almeno Debito, Mesi e Tasso."}, 400
+    if _vuoto(d.get("residuo")) or _vuoto(d.get("tasso")) or (_vuoto(d.get("mesi")) and _vuoto(d.get("rata"))):
+        return {"ok": False, "errore": "Compila Debito, Tasso e Rata (oppure i Mesi)."}, 400
     residuo = _num(d.get("residuo"), 0.0)
     mesi_rim = int(_num(d.get("mesi"), 0.0))
+    per = 3 if d.get("periodo") == "Trimestrale" else 1
+    mesi_rim = -(-mesi_rim // per)  # da mesi a numero di rate
+    try:
+        prima = datetime.datetime.strptime(str(d.get("data") or ""), "%d-%m-%Y").date()
+    except ValueError:
+        prima = None
     tasso = _num(d.get("tasso"), -1.0)
     rata_orig = _num(d.get("rata"), 0.0)
     extra_annuo = _num(d.get("extra_annuo"), 0.0)
@@ -158,17 +184,28 @@ def _calcola_killer(d):
     except (TypeError, ValueError):
         mese_vers = 12
     strategia = d.get("strategia") if d.get("strategia") in STRATEGIE else "Ricalcola Rata"
+    if _vuoto(d.get("mesi")) and residuo > 0 and tasso >= 0 and rata_orig > residuo * tasso / 1200 * per + 0.01:
+        debito, mesi_rim = residuo, 0  # "Calcola rate"
+        while debito > min(5, rata_orig * 0.05) and mesi_rim < 601:
+            debito -= rata_orig - debito * tasso / 1200 * per
+            mesi_rim += 1
     if (residuo <= 0 or mesi_rim <= 0 or tasso < 0 or residuo > 1000000 or mesi_rim > 600
             or tasso > 25 or extra_annuo < 0 or extra_subito < 0 or not 1 <= mese_vers <= 12):
         return {"ok": False, "errore": "Controlla i dati: debito 1–1.000.000 €, mesi 1–600, tasso 0–25 %, "
                                        "mese di versamento 1–12, importi non negativi."}, 400
     if extra_subito > residuo:
         return {"ok": False, "errore": "L'abbattimento iniziale non può superare il debito residuo."}, 400
-    tm = tasso / 100 / 12
+    tm = tasso / 100 / 12 * per
     if rata_orig <= residuo * tm + 0.01:
         return {"ok": False, "errore": "La rata è troppo bassa per coprire gli interessi mensili."}, 400
 
-    interessi_standard = rata_orig * mesi_rim - residuo
+    interessi_standard, debito, n_senza = 0.0, residuo, 0
+    while debito > 0.01 and n_senza < 600:
+        n_senza += 1
+        interessi_standard += debito * tm
+        debito -= rata_orig - debito * tm
+        if debito < min(5, rata_orig * 0.05):
+            debito = 0.0
     debito = residuo
     tot_vers = tot_int = risp_anno = 0.0
     rata_corr = rata_orig
@@ -177,23 +214,18 @@ def _calcola_killer(d):
     n = 0
     while debito > 0.01 and n < 600:
         n += 1
-        m_rata = (oggi.month + n - 1) % 12 + 1
-        data_str = _data_rata(oggi, n)
-        if not anticipo_fatto and m_rata == mese_vers:
-            abb = min(extra_subito, debito)
-            debito -= abb
-            tot_vers += abb
-            righe.append({"tipo": "extra", "label": f"Anticipo ({data_str})", "rata": abb,
-                          "cap": abb, "int": 0.0, "residuo": debito})
-            anticipo_fatto = True
-            if strategia == "Ricalcola Rata":
-                m_res = mesi_rim - (n - 1)
-                if m_res > 0:
-                    rata_corr = _rata_francese(debito, tm, m_res)
+        if prima:
+            from moduli.finanziamenti import _aggiungi_mesi
+            data_rata = _aggiungi_mesi(prima, (n - 1) * per)
+        else:
+            mm = oggi.month - 1 + n * per
+            data_rata = datetime.date(oggi.year + mm // 12, mm % 12 + 1, min(oggi.day, 28))
+        m_rata, data_str = data_rata.month, data_rata.strftime("%d-%m-%Y")
+        mese_extra = (m_rata - mese_vers) % 12 < per
         interessi = debito * tm
         tot_int += interessi
         risp_anno += rata_orig - rata_corr
-        vers_extra = extra_annuo if m_rata == mese_vers else 0.0
+        vers_extra = extra_annuo if mese_extra else 0.0
         rata_mese = rata_corr
         if vers_extra > 0 and strategia == "Ricalcola Rata":
             m_res = mesi_rim - n
@@ -202,7 +234,7 @@ def _calcola_killer(d):
                 dn = max(0.0, dp - vers_extra)
                 rata_corr = _rata_francese(dn, tm, m_res) if dn > 0 else 0.0
         abb_pot = (rata_mese - interessi) + vers_extra
-        if abb_pot >= debito:
+        if debito - abb_pot < min(5, rata_mese * 0.05):
             vers_reale = debito + interessi
             abb_eff = debito
             debito = 0.0
@@ -213,22 +245,33 @@ def _calcola_killer(d):
         tot_vers += vers_reale
         righe.append({"tipo": "extra" if vers_extra > 0 else "rata", "label": f"Rata {n} ({data_str})",
                       "rata": vers_reale, "cap": abb_eff, "int": interessi, "residuo": max(debito, 0.0)})
-        if n % 12 == 0 or debito <= 0:
-            annuali.append({"anno": (n + 11) // 12, "risparmio_rate": risp_anno,
+        if not anticipo_fatto and mese_extra and debito > 0:
+            abb = min(extra_subito, debito)
+            debito -= abb
+            tot_vers += abb
+            righe.append({"tipo": "extra", "label": f"Anticipo ({data_str})", "rata": abb,
+                          "cap": abb, "int": 0.0, "residuo": debito})
+            anticipo_fatto = True
+            if strategia == "Ricalcola Rata":
+                m_res = mesi_rim - n
+                if m_res > 0:
+                    rata_corr = _rata_francese(debito, tm, m_res)
+        if n % (12 // per) == 0 or debito <= 0:
+            annuali.append({"anno": (n + 12 // per - 1) // (12 // per), "risparmio_rate": risp_anno,
                             "sforzo_netto": (extra_annuo - risp_anno) if extra_annuo > 0 else 0.0,
-                            "anno_solare": oggi.year + (oggi.month + n - 1) // 12})
+                            "anno_solare": data_rata.year})
             risp_anno = 0.0
             if debito <= 0:
                 break
 
-    anno_f = oggi.year + (oggi.month + n - 1) // 12
-    mese_f = (oggi.month + n - 1) % 12 + 1
+    anno_f, mese_f = data_rata.year, data_rata.month
     ultima = righe[-1] if righe else None
     return {"ok": True, "strategia": strategia, "mesi_estinzione": n,
-            "mesi_risparmiati": mesi_rim - n, "termine": f"{MESI_ITA[mese_f]} {anno_f}",
+            "mesi_risparmiati": (n_senza - n) * per, "periodo": per, "rate_senza": n_senza, "termine": f"{MESI_ITA[mese_f]} {anno_f}",
             "anno_estinzione": anno_f, "tot_versato": tot_vers, "tot_interessi": tot_int,
             "interessi_senza": interessi_standard, "risparmio": max(0.0, interessi_standard - tot_int),
-            "extra_subito": extra_subito, "extra_annuo": extra_annuo,
+            "extra_subito": extra_subito if anticipo_fatto else 0.0, "extra_annuo": extra_annuo,
+            "anticipo_ignorato": not anticipo_fatto,
             "ultimo_versamento": ultima["rata"] if ultima else 0.0,
             "piano": {"righe": righe}, "annuali": annuali}, 200
 
@@ -322,6 +365,22 @@ def _calcola_sostenibilita(d):
             "rata_oggi": righe[0]["rata"], "pct_oggi": righe[0]["pct"], "pct_fine": righe[-1]["pct"],
             "residuo_oggi": righe[0]["residuo"], "residuo_fine": righe[-1]["residuo"]}, 200
 
+class _AppWeb:
+    """Passa al thread di Tk gli aggiornamenti grafici chiesti dal web."""
+    def __init__(self, app):
+        self._app = app
+
+    def __getattr__(self, nome):
+        v = getattr(self._app, nome)
+        if nome in ("refresh_gui", "aggiorna_combobox_categorie", "registra_azione_gamification"):
+            return lambda *a: self._app.after(0, v, *a)
+        return v
+
+
+_AZIONI_RATE = {"fin_rate_esporta": _fin_esporta, "fin_rate_riallinea": _fin_riallinea,
+                "fin_rate_elimina": _fin_elimina_esportate, "fin_rate_smarca": _fin_smarca}
+
+
 def finanziamenti_web_calcola(self, d):
     if not isinstance(d, dict):
         return {"ok": False, "errore": "Richiesta non valida."}, 400
@@ -337,6 +396,8 @@ def finanziamenti_web_calcola(self, d):
             return _fin_var_aggiungi(d)
         if tool == "fin_var_elimina":
             return _fin_var_elimina(d)
+        if tool in _AZIONI_RATE:
+            return _AZIONI_RATE[tool](_AppWeb(self), d)
         if tool == "simulazioni":
             return _calcola_simulazioni(d), 200
         if tool == "rata":
@@ -446,6 +507,7 @@ _PAGINA = r"""<!DOCTYPE html>
     .griglia.larga { grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); }
     select { text-overflow:clip; }
     .vuoto { text-align:center; color:var(--text-mid); padding:18px 10px; font-size:0.9em; }
+@media print { header, .tabs, .btns, #msg, .pannello > .card { display: none !important; } .scroll { overflow: visible !important; max-height: none !important; } }
 </style>
 <script>
     var $ = function(i) { return document.getElementById(i); };
@@ -546,7 +608,7 @@ _PAGINA = r"""<!DOCTYPE html>
         var h = '<details class="sc"><summary>🔧 Variazioni (' + (f.variazioni || []).length + ')</summary><div>' +
             '<div class="nota">Registra estinzioni parziali, cambi di durata, tasso o rata: status e proiezioni vengono ricalcolati. Per ripartire da un estratto della banca crea un nuovo finanziamento con debito residuo, prossima rata e mesi rimasti.</div>';
         (f.variazioni || []).forEach(function(v, i) {
-            h += '<div class="nota" style="display:flex;justify-content:space-between;gap:8px"><span>' + esc(descVar(v)) + '</span><button class="iconbtn" onclick="eliminaVar(\'' + esc(f.id) + '\',' + i + ')">🗑️</button></div>';
+            h += '<div class="nota" style="display:flex;justify-content:space-between;gap:8px"><span>' + esc(descVar(v)) + '</span><button class="iconbtn" onclick="modificaVar(\'' + esc(f.id) + '\',' + i + ')">✏️</button><button class="iconbtn" onclick="eliminaVar(\'' + esc(f.id) + '\',' + i + ')">🗑️</button></div>';
         });
         h += '<div class="griglia larga"><div class="campo"><label>Data</label><input type="date" id="vD_' + esc(f.id) + '"></div>' +
             '<div class="campo"><label>Tipo</label><select id="vT_' + esc(f.id) + '" onchange="aggiornaVar(\'' + esc(f.id) + '\')"><option value="extra">Estinzione parziale</option><option value="durata">Nuova durata residua (mesi)</option><option value="prolunga">Prolunga la durata</option><option value="accorcia">Accorcia la durata</option><option value="tasso">Cambio tasso</option><option value="rata">Cambio rata</option></select></div>' +
@@ -563,15 +625,107 @@ _PAGINA = r"""<!DOCTYPE html>
     async function aggiungiVar(id) {
         var tipo = val('vT_' + id), v = val('vV_' + id);
         if (tipo === 'accorcia') { tipo = 'prolunga'; v = '-' + String(v).replace('-', '').trim(); }
-        var r = await calcola({ tool: 'fin_var_aggiungi', id: id, data: val('vD_' + id), tipo: tipo, valore: v, strategia: val('vS_' + id) });
+        var r = await calcola({ tool: 'fin_var_aggiungi', id: id, data: val('vD_' + id), tipo: tipo, valore: v, strategia: val('vS_' + id), indice: VARMOD[id] });
         if (!r || !r.ok) { msg((r && r.errore) || 'Errore.', true); return; }
-        msg('Variazione aggiunta'); caricaFin();
+        msg(VARMOD[id] == null ? 'Variazione aggiunta' : 'Variazione modificata'); delete VARMOD[id]; caricaFin();
+    }
+    var VARMOD = {};
+    function modificaVar(id, i) {
+        var v = FIN.finanziamenti.find(function(x) { return String(x.id) === id; }).variazioni[i];
+        var val0 = (v.tipo === 'durata' || v.tipo === 'prolunga') ? Math.round(v.valore * 12) : v.valore;
+        VARMOD[id] = i;
+        $('vD_' + id).value = v.data; $('vT_' + id).value = v.tipo; aggiornaVar(id);
+        $('vV_' + id).value = String(val0).replace('.', ','); if (v.strategia) $('vS_' + id).value = v.strategia;
+        msg('Modifica i valori e premi «Aggiungi variazione» per salvarli.');
     }
     async function eliminaVar(id, i) {
         if (!confirm('Eliminare questa variazione?')) return;
+        delete VARMOD[id];
         var r = await calcola({ tool: 'fin_var_elimina', id: id, indice: i });
         if (!r || !r.ok) { msg((r && r.errore) || 'Errore.', true); return; }
         msg('Variazione eliminata'); caricaFin();
+    }
+    function boxRate(f) {
+        var id = "'" + esc(f.id) + "'";
+        return '<details class="sc"><summary>🧾 Rate nelle spese</summary><div><div class="nota">Lascia vuoto per agire su tutte (in esportazione: tutte quelle scadute).</div>' +
+            '<div class="campo"><label>Numeri rata (es. 1,3-5)</label><input id="nr_' + esc(f.id) + '" autocomplete="off"></div><div class="btns">' +
+            [['esporta', 'Esporta nelle spese'], ['riallinea', 'Riallinea'], ['elimina', 'Elimina dalle spese'], ['smarca', 'Smarca']].map(function(a) {
+                return '<button class="btn mini" onclick="azioneRate(' + id + ', \'' + a[0] + '\')">' + a[1] + '</button>'; }).join('') + '</div></div></details>';
+    }
+    async function azioneRate(id, azione) {
+        var testo = val('nr_' + id).replace(/\s/g, ''), numeri = [];
+        if (testo && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(testo)) { msg('Numeri rata non validi.', true); return; }
+        if (testo) testo.split(',').forEach(function(p) { var e = p.split('-'); for (var n = Number(e[0]); n <= Math.min(Number(e[e.length - 1]), 600); n++) numeri.push(n); });
+        if (testo && !numeri.length) { msg('Numeri rata non validi.', true); return; }
+        var quali = azione === 'riallinea' ? 'tutte le rate esportate' : (testo ? 'le rate ' + testo : (azione === 'esporta' ? 'tutte le rate scadute' : 'TUTTE le rate esportate'));
+        if (!confirm({ esporta: 'Registrare nelle spese ', riallinea: 'Aggiornare nelle spese ', elimina: 'Eliminare dalle spese (non si può annullare) ', smarca: 'Segnare come non esportate ' }[azione] + quali + '?')) return;
+        var r = await calcola({ tool: 'fin_rate_' + azione, id: id, numeri: numeri, tutte: !testo });
+        if (!r || !r.ok) { msg((r && r.errore) || 'Errore.', true); return; }
+        msg('Fatto: ' + r.n + ' rate' + (r.orfane ? ' (' + r.orfane + ' non più nel piano: eliminale a mano)' : ''));
+        caricaFin();
+    }
+    async function riempiFin(el) {
+        if (!FIN) { var r = await calcola({ tool: 'fin_elenco' }); if (!r || !r.ok) return; FIN = r; }
+        var v = el.value;
+        el.innerHTML = '<option value="">— scegli —</option>' + FIN.finanziamenti.filter(function(f) { return f.status && f.status.stato !== 'estinto'; }).map(function(f) { return '<option value="' + esc(f.id) + '">' + esc(f.nome) + '</option>'; }).join('');
+        el.value = v;
+    }
+    function usaFin(el) {
+        var f = FIN && FIN.finanziamenti.find(function(x) { return String(x.id) === el.value; });
+        if (!f) return;
+        var st = f.status, per = st.periodo, tasso = Number(f.tasso), oggi = new Date().toLocaleDateString('sv');
+        (f.variazioni || []).slice().sort(function(a, b) { return String(a.data).localeCompare(String(b.data)); }).forEach(function(e) { if (e.tipo === 'tasso' && String(e.data) <= oggi) tasso = Number(e.valore); });
+        function metti(id, v) { $(id).value = String(v).replace('.', ','); }
+        var mesi = st.rate_rimaste * per, res = st.residuo.toFixed(2);
+        if (el.dataset.t === 'killer') {
+            metti('kR', res); metti('kM', mesi); metti('kT', tasso); metti('kRata', (st.rata_periodo - Number(f.spese || 0) * per).toFixed(2));
+            $('kP').value = per === 3 ? 'Trimestrale' : 'Mensile'; $('kD').value = st.prossima_data;
+        } else if (el.dataset.t === 'sost') {
+            metti('xC', res); metti('xT', tasso); metti('xD', Math.max(1, Math.round(mesi / 12)));
+        } else {
+            metti('s0c', res); metti('s0a', (mesi / 12).toFixed(2)); metti('s0t', tasso); metti('s0s', Number(f.spese || 0));
+        }
+    }
+    function esporta(id) {
+        var t = $(id).innerText;
+        if (!t.trim()) { msg('Prima esegui il calcolo.', true); return; }
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' })); a.download = id.replace('Ris', '') + '_riepilogo.txt'; a.click();
+    }
+    function numero(id) { var t = val(id); if (t.indexOf(',') >= 0) t = t.split('.').join('').replace(',', '.'); return parseFloat(t) || 0; }
+    function duplicaSim(i) {
+        for (var j = 0; j < N_SIM; j++) if (!val('s' + j + 'c')) {
+            ['c','a','t','s','e','k'].forEach(function(k) { $('s' + j + k).value = val('s' + i + k); });
+            $('s' + j + 'c').closest('details').open = true; return;
+        }
+        msg('Non ci sono simulazioni libere.', true);
+    }
+    function confronto(scenari) {
+        var buoni = scenari.map(function(s, i) { return { s: s, n: i + 1 }; }).filter(function(x) { return x.s.ok; });
+        var h = '<div class="card"><h3>Confronto</h3>';
+        [['rata_totale', 'Rata mensile'], ['interessi', 'Interessi']].forEach(function(v) {
+            var max = Math.max.apply(null, buoni.map(function(x) { return x.s[v[0]]; })) || 1;
+            h += '<p><b>' + v[1] + '</b></p>' + buoni.map(function(x) { return '<div>Sim. ' + x.n + ' · ' + eur(x.s[v[0]]) + '<div style="height:10px;background:#2e7d32;width:' + (100 * x.s[v[0]] / max) + '%"></div></div>'; }).join('');
+        });
+        return h + '</div>';
+    }
+    function margine() {
+        var m = numero('rE') - numero('rF'), r = numero('rR');
+        $('rMargine').textContent = 'Margine mensile: ' + eur(m) + (r ? ' · dopo la rata: ' + eur(m - r) : '');
+    }
+    async function sommaRate() {
+        var r = await calcola({ tool: 'fin_elenco' });
+        if (!r || !r.ok) { msg('Impossibile leggere i finanziamenti.', true); return; }
+        FIN = r; $('rF').value = (numero('rF') + r.totali.rata_mensile).toFixed(2).replace('.', ','); margine();
+    }
+    function verificaNelTempo() {
+        var u = ULTIMO.rata;
+        if (!u) { msg('Prima calcola il capitale massimo.', true); return; }
+        vaiTab('sost');
+        if (val('rE')) $('xE').value = val('rE');
+        if (val('rF')) $('xS').value = val('rF');
+        $('xC').value = u.capitale_max.toFixed(2).replace('.', ','); $('xT').value = String(u.tasso).replace('.', ','); $('xD').value = Math.max(1, Math.round(u.mesi / 12));
+        calcolaSost();
     }
     async function caricaFin() {
         var r = await calcola({ tool: 'fin_elenco' });
@@ -615,7 +769,7 @@ _PAGINA = r"""<!DOCTYPE html>
                      (dm ? ' (' + Math.abs(dm) + (dm > 0 ? ' mesi in meno' : ' mesi in più') + ')' : '') + ' · interessi ' + (st.risparmio_int >= 0 ? 'risparmiati ' : 'in più ') + eur(Math.abs(st.risparmio_int)) + '</div>';
             }
             if (f.crono && f.crono.length > 1) l += '<details class="sc" open><summary>🕓 Cronostoria</summary><div>' + tabCrono(f.crono) + '</div></details>';
-            l += boxVar(f);
+            l += boxVar(f) + boxRate(f);
             if (st.stato !== 'estinto') l += '<details class="sc"><summary>📈 Proiezione anno per anno</summary><div>' + tabProiezione(f.proiezione) + '</div></details>';
             l += '<details class="sc"><summary>📋 Piano di ammortamento</summary><div><div class="scroll"><table><thead><tr><th>Rata</th><th>Importo</th><th>Capitale</th><th>Interessi</th><th>Residuo</th></tr></thead><tbody>';
             f.piano.forEach(function(p) {
@@ -671,6 +825,8 @@ _PAGINA = r"""<!DOCTYPE html>
         var h = '';
         for (var i = 0; i < N_SIM; i++) {
             h += '<details class="sc"' + (i < 2 ? ' open' : '') + '><summary>Simulazione ' + (i + 1) + (i === 0 ? ' (riferimento)' : '') + '</summary><div class="griglia">' +
+                '<div class="campo"><label>Costi iniziali (€)</label><input id="s' + i + 'k" inputmode="decimal" autocomplete="off"></div>' +
+                '<div class="campo"><label>&nbsp;</label><button class="btn mini" onclick="duplicaSim(' + i + ')">Duplica</button></div>' +
                 '<div class="campo"><label>Capitale (€)</label><input id="s' + i + 'c" inputmode="decimal" autocomplete="off"></div>' +
                 '<div class="campo"><label>Durata (anni)</label><input id="s' + i + 'a" inputmode="numeric" autocomplete="off"></div>' +
                 '<div class="campo"><label>Tasso annuo (%)</label><input id="s' + i + 't" inputmode="decimal" autocomplete="off"></div>' +
@@ -682,7 +838,7 @@ _PAGINA = r"""<!DOCTYPE html>
     }
     async function calcolaSim() {
         var sc = [];
-        for (var i = 0; i < N_SIM; i++) sc.push({ capitale: val('s' + i + 'c'), anni: val('s' + i + 'a'), tasso: val('s' + i + 't'), spese: val('s' + i + 's'), extra: val('s' + i + 'e') });
+        for (var i = 0; i < N_SIM; i++) sc.push({ capitale: val('s' + i + 'c'), anni: val('s' + i + 'a'), tasso: val('s' + i + 't'), spese: val('s' + i + 's'), extra: val('s' + i + 'e'), costi: val('s' + i + 'k') });
         var r = await calcola({ tool: 'simulazioni', scenari: sc });
         if (!r || !r.ok) { msg((r && r.errore) || 'Errore di calcolo.', true); return; }
         ULTIMO.sim = r;
@@ -691,14 +847,14 @@ _PAGINA = r"""<!DOCTYPE html>
         if (!buoni.length) { $('simRis').innerHTML = '<div class="vuoto">' + (errori.length ? esc(errori.join(' ')) : 'Compila almeno capitale, durata e tasso di una simulazione.') + '</div>'; return; }
         var h = '<div class="card"><h3>Analisi comparativa</h3>';
         if (errori.length) h += '<div class="nota neg">' + esc(errori.join(' · ')) + '</div>';
-        h += '<div class="scroll"><table><thead><tr><th>Sim.</th><th>Capitale</th><th>Durata</th><th>Tasso</th><th>Extra</th><th>Rata mensile</th><th>Importo totale</th><th>Interessi</th><th>Risparmio</th></tr></thead><tbody>';
+        h += '<div class="scroll"><table><thead><tr><th>Sim.</th><th>Capitale</th><th>Durata</th><th>Tasso</th><th>Extra</th><th>Rata mensile</th><th>Importo totale</th><th>Interessi</th><th>TAEG ind.</th><th>Risparmio</th></tr></thead><tbody>';
         r.scenari.forEach(function(s, i) {
             if (!s.ok) return;
             var rs = s.risparmio == null ? 0 : s.risparmio;
             h += '<tr><td>Sim. ' + (i + 1) + '</td><td>' + eur(s.capitale) + '</td><td>' + s.anni + ' anni (' + s.mesi + ' rate)</td><td>' + pct(s.tasso) + '</td><td>' + eur(s.extra) +
-                 '</td><td>' + eur(s.rata_totale) + '</td><td>' + eur(s.importo_totale) + '</td><td>' + eur(s.interessi) + '</td><td class="' + (rs > 0 ? 'pos' : (rs < 0 ? 'neg' : '')) + '">' + eur(rs) + '</td></tr>';
+                 '</td><td>' + eur(s.rata_totale) + '</td><td>' + eur(s.importo_totale) + '</td><td>' + eur(s.interessi) + '</td><td>' + (s.taeg == null ? '-' : pct(s.taeg)) + '</td><td class="' + (rs > 0 ? 'pos' : (rs < 0 ? 'neg' : '')) + '">' + eur(rs) + '</td></tr>';
         });
-        h += '</tbody></table></div></div>';
+        h += '</tbody></table></div></div>' + confronto(r.scenari);
         h += '<div class="card"><h3>Piano di ammortamento</h3><div class="campo"><select id="simSel" onchange="mostraPianoSim()">';
         r.scenari.forEach(function(s, i) { if (s.ok) h += '<option value="' + i + '">Simulazione ' + (i + 1) + '</option>'; });
         h += '</select></div><div id="simPiano"></div></div>';
@@ -711,13 +867,13 @@ _PAGINA = r"""<!DOCTYPE html>
         h += tabellaPiano(s.piano) + '';
         $('simPiano').innerHTML = h;
     }
-    function azzeraSim() { for (var i = 0; i < N_SIM; i++) ['c','a','t','s','e'].forEach(function(k) { $('s' + i + k).value = ''; }); $('simRis').innerHTML = ''; ULTIMO.sim = null; }
+    function azzeraSim() { for (var i = 0; i < N_SIM; i++) ['c','a','t','s','e','k'].forEach(function(k) { $('s' + i + k).value = ''; }); $('simRis').innerHTML = ''; ULTIMO.sim = null; }
 
     function toggleStress() { var on = $('xStress').checked; $('xSD').disabled = !on; $('xSA').disabled = !on; }
     function impostaSost() {
         $('xE').value = '__DEF_ENTRATE__'; $('xS').value = '__DEF_SPESE__'; $('xC').value = '180000'; $('xT').value = '3,2';
         $('xD').value = '25'; $('xO').value = '10'; $('xI').value = '2,0'; $('xG').value = '1,0';
-        $('xStress').checked = false; $('xSD').value = '2,0'; $('xSA').value = '3'; toggleStress();
+        $('rE').value = $('xE').value; $('rF').value = $('xS').value; margine(); $('xStress').checked = false; $('xSD').value = '2,0'; $('xSA').value = '3'; toggleStress();
     }
     function resetSost() { impostaSost(); $('sostRis').innerHTML = ''; ULTIMO.sost = null; }
     function graficoSost(righe) {
@@ -766,14 +922,14 @@ _PAGINA = r"""<!DOCTYPE html>
         $('sostRis').innerHTML = h + '</tbody></table></div></div>';
     }
     
-    function resetKiller() { ['kR','kM','kT','kRata','kEA','kES'].forEach(function(i) { $(i).value = ''; }); $('kMese').value = '12'; $('kStr').value = 'Ricalcola Rata'; $('killerRis').innerHTML = ''; ULTIMO.killer = null; }
+    function resetKiller() { ['kR','kM','kT','kRata','kEA','kES','kD'].forEach(function(i) { $(i).value = ''; }); $('kMese').value = '12'; $('kStr').value = 'Ricalcola Rata'; $('killerRis').innerHTML = ''; ULTIMO.killer = null; }
     async function calcolaKiller() {
-        var r = await calcola({ tool: 'killer', residuo: val('kR'), mesi: val('kM'), tasso: val('kT'), rata: val('kRata'), extra_annuo: val('kEA'), extra_subito: val('kES'), mese: val('kMese'), strategia: val('kStr') });
+        var r = await calcola({ tool: 'killer', residuo: val('kR'), mesi: val('kM'), tasso: val('kT'), rata: val('kRata'), extra_annuo: val('kEA'), extra_subito: val('kES'), mese: val('kMese'), strategia: val('kStr'), periodo: val('kP'), data: val('kD') });
         if (!r || !r.ok) { msg((r && r.errore) || 'Errore di calcolo.', true); return; }
         ULTIMO.killer = r;
         var h = '<div class="card"><h3>Risultato · ' + esc(r.strategia) + '</h3><div class="kpis">' +
             '<div class="kpi"><div class="e">📅 Termine</div><div class="v">' + esc(r.termine) + '</div></div>' +
-            '<div class="kpi"><div class="e">🎯 Estinzione</div><div class="v">' + r.mesi_estinzione + ' mesi</div></div>' +
+            '<div class="kpi"><div class="e">🎯 Estinzione</div><div class="v">' + r.mesi_estinzione + (r.periodo === 3 ? ' rate trimestrali' : ' mesi') + '</div></div>' +
             '<div class="kpi"><div class="e">Mesi risparmiati</div><div class="v">' + r.mesi_risparmiati + '</div></div>' +
             '<div class="kpi"><div class="e">💰 Totale versato</div><div class="v">' + eur(r.tot_versato) + '</div></div>' +
             '<div class="kpi"><div class="e">📉 Interessi</div><div class="v">' + eur(r.tot_interessi) + '</div></div>' +
@@ -785,11 +941,13 @@ _PAGINA = r"""<!DOCTYPE html>
         if (r.extra_subito > 0) h += '<tr class="extra"><td>ANTICIPO</td><td>' + new Date().getFullYear() + '</td><td>' + eur(r.extra_subito) + '</td><td>' + eur(0) + '</td><td>' + eur(r.extra_subito) + '</td></tr>';
         r.annuali.forEach(function(a) { h += '<tr><td>Anno ' + a.anno + '</td><td>' + a.anno_solare + '</td><td>' + eur(r.extra_annuo) + '</td><td>' + eur(a.risparmio_rate) + '</td><td>' + eur(a.sforzo_netto) + '</td></tr>'; });
         h += '<tr class="tot"><td>ESTINZIONE</td><td>' + r.anno_estinzione + '</td><td>' + eur(r.ultimo_versamento) + '</td><td>---</td><td>' + eur(r.ultimo_versamento) + '</td></tr></tbody></table></div></div>';
+        h += '<div class="nota">' + (r.strategia === 'Ricalcola Rata' ? 'Dopo ogni extra la rata si abbassa e la scadenza resta la stessa: risparmi rispetto a non versare nulla, ma meno che mantenendo la rata.' : 'La rata resta uguale e il debito finisce prima: è la scelta che fa risparmiare più interessi.') + '</div>';
         h += tabellaPiano(r.piano) + '</div>';
+        if (r.anticipo_ignorato) h = '<p><b>⚠️ Anticipo NON applicato: il prestito si chiude prima di poterlo versare.</b></p>' + h;
         $('killerRis').innerHTML = h;
     }
 
-    function resetRata() { ['rR','rA','rT','rS'].forEach(function(i) { $(i).value = ''; }); $('rataRis').innerHTML = ''; ULTIMO.rata = null; }
+    function resetRata() { ['rR','rA','rT','rS','rE','rF'].forEach(function(i) { $(i).value = ''; }); $('rataRis').innerHTML = ''; ULTIMO.rata = null; $('rE').value = $('xE').value; $('rF').value = $('xS').value; margine(); }
     async function calcolaRata() {
         var r = await calcola({ tool: 'rata', rata: val('rR'), anni: val('rA'), tasso: val('rT'), spese: val('rS') });
         if (!r || !r.ok) { msg((r && r.errore) || 'Errore di calcolo.', true); return; }
@@ -925,10 +1083,12 @@ _PAGINA = r"""<!DOCTYPE html>
         <div class="card">
             <h3>Simulazioni di mutuo / prestito</h3>
             <div class="nota">Confronta fino a 6 scenari (ammortamento alla francese, rata costante). Il risparmio è calcolato rispetto alla Simulazione 1. Limiti: capitale fino a 500.000 €, durata fino a 35 anni, tasso fino al 35 %.</div>
-            <div id="simCampi"></div>
+            <div class="campo"><label>🏠 Usa un mio finanziamento</label><select class="usaFin" data-t="sim" onfocus="riempiFin(this)" onchange="usaFin(this)"><option value="">— scegli —</option></select></div>
+<div id="simCampi"></div>
             <div class="btns"><button class="btn verde" onclick="calcolaSim()">Calcola</button><button class="btn" onclick="azzeraSim()">Azzera</button></div>
         </div>
         <div id="simRis"></div>
+        <div class="btns"><button class="btn" onclick="esporta('simRis')">⬇️ Esporta riepilogo (TXT)</button><button class="btn" onclick="window.print()">🖨️ Stampa / PDF</button></div>
     </section>
 
     <section class="pannello" id="p_sost">
@@ -936,7 +1096,8 @@ _PAGINA = r"""<!DOCTYPE html>
             <h3>Il finanziamento resta sostenibile nel tempo?</h3>
             <div class="nota">Proietta entrate, spese e rata anno per anno. I valori di entrate e spese sono precompilati con la media mensile del tuo storico.</div>
             <div class="griglia">
-                <div class="campo"><label>Entrate nette mensili (€)</label><input id="xE" inputmode="decimal" autocomplete="off"></div>
+                <div class="campo"><label>🏠 Usa un mio finanziamento</label><select class="usaFin" data-t="sost" onfocus="riempiFin(this)" onchange="usaFin(this)"><option value="">— scegli —</option></select></div>
+<div class="campo"><label>Entrate nette mensili (€)</label><input id="xE" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Spese fisse mensili (€)</label><input id="xS" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Importo finanziamento (€)</label><input id="xC" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Tasso annuo (%)</label><input id="xT" inputmode="decimal" autocomplete="off"></div>
@@ -953,6 +1114,7 @@ _PAGINA = r"""<!DOCTYPE html>
             <div class="btns"><button class="btn verde" onclick="calcolaSost()">Calcola</button><button class="btn" onclick="resetSost()">Ripristina</button></div>
         </div>
         <div id="sostRis"></div>
+        <div class="btns"><button class="btn" onclick="esporta('sostRis')">⬇️ Esporta riepilogo (TXT)</button><button class="btn" onclick="window.print()">🖨️ Stampa / PDF</button></div>
     </section>
 
     <section class="pannello" id="p_killer">
@@ -960,10 +1122,13 @@ _PAGINA = r"""<!DOCTYPE html>
             <h3>Piano di estinzione strategica (Killer)</h3>
             <div class="nota">Simula versamenti extra su un debito in corso. «Mantieni rata» accorcia la durata; «Ricalcola rata» tiene la durata e abbassa la rata.</div>
             <div class="griglia">
-                <div class="campo"><label>Debito residuo (€)</label><input id="kR" inputmode="decimal" autocomplete="off"></div>
-                <div class="campo"><label>Mesi rimanenti</label><input id="kM" inputmode="decimal" autocomplete="off"></div>
+                <div class="campo"><label>🏠 Usa un mio finanziamento</label><select class="usaFin" data-t="killer" onfocus="riempiFin(this)" onchange="usaFin(this)"><option value="">— scegli —</option></select></div>
+<div class="campo"><label>Debito residuo (€)</label><input id="kR" inputmode="decimal" autocomplete="off"></div>
+                <div class="campo"><label>Mesi rimanenti (facoltativo)</label><input id="kM" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Tasso annuo (%)</label><input id="kT" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Rata attuale (€)</label><input id="kRata" inputmode="decimal" autocomplete="off"></div>
+                <div class="campo"><label>Periodicità</label><select id="kP"><option>Mensile</option><option>Trimestrale</option></select></div>
+                <div class="campo"><label>Data prossima rata</label><input id="kD" placeholder="gg-mm-aaaa"></div>
                 <div class="campo"><label>Extra annuo (€)</label><input id="kEA" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Abbattimento iniziale (€)</label><input id="kES" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Mese del versamento</label><select id="kMese"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11">11</option><option value="12" selected>12</option></select></div>
@@ -972,6 +1137,7 @@ _PAGINA = r"""<!DOCTYPE html>
             <div class="btns"><button class="btn verde" onclick="calcolaKiller()">Calcola</button><button class="btn" onclick="resetKiller()">Azzera</button></div>
         </div>
         <div id="killerRis"></div>
+        <div class="btns"><button class="btn" onclick="esporta('killerRis')">⬇️ Esporta riepilogo (TXT)</button><button class="btn" onclick="window.print()">🖨️ Stampa / PDF</button></div>
     </section>
 
     <section class="pannello" id="p_rata">
@@ -979,6 +1145,8 @@ _PAGINA = r"""<!DOCTYPE html>
             <h3>Quanto posso finanziare?</h3>
             <div class="nota">Dalla rata mensile che puoi permetterti ricava il capitale massimo finanziabile.</div>
             <div class="griglia">
+                <div class="campo"><label>Entrate nette mensili (€)</label><input id="rE" inputmode="decimal" autocomplete="off" oninput="margine()"></div>
+                <div class="campo"><label>Spese fisse mensili (€)</label><input id="rF" inputmode="decimal" autocomplete="off" oninput="margine()"></div>
                 <div class="campo"><label>Rata mensile sostenibile (€)</label><input id="rR" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Durata (anni)</label><input id="rA" inputmode="decimal" autocomplete="off"></div>
                 <div class="campo"><label>Tasso annuo (%)</label><input id="rT" inputmode="decimal" autocomplete="off"></div>
@@ -986,7 +1154,10 @@ _PAGINA = r"""<!DOCTYPE html>
             </div>
             <div class="btns"><button class="btn verde" onclick="calcolaRata()">Calcola</button><button class="btn" onclick="resetRata()">Azzera</button></div>
         </div>
+        <div class="btns"><button class="btn" onclick="sommaRate()">Somma le rate in corso alle spese</button><button class="btn" onclick="verificaNelTempo()">📈 Verifica nel tempo</button></div>
+        <div class="nota" id="rMargine"></div>
         <div id="rataRis"></div>
+        <div class="btns"><button class="btn" onclick="esporta('rataRis')">⬇️ Esporta riepilogo (TXT)</button><button class="btn" onclick="window.print()">🖨️ Stampa / PDF</button></div>
     </section>
 </main>
 <div id="msg"></div>
