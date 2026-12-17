@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog
 
@@ -66,15 +67,21 @@ def _durata_it(mesi, con_mesi=True):
         t += f" ({mesi} mesi)"
     return t
 
-def _parse_durata_mesi(testo):
+def _parse_durata_mesi(testo, nudo="anni", per=1):
     t = str(testo or "").strip().lower().replace(",", ".").replace(" ", "")
-    unita = "anni"
+    unita = nudo
     for suf, un in (("mesi", "mesi"), ("mese", "mesi"), ("m", "mesi"), ("anni", "anni"), ("anno", "anni"), ("a", "anni")):
         if t.endswith(suf):
             t, unita = t[:-len(suf)], un
             break
     v = float(t)
-    mesi = int(round(v if unita == "mesi" else v * 12))
+    if unita == "mesi":
+        mesi = v
+    elif unita == "anni":
+        mesi = v * 12
+    else:
+        mesi = v * per
+    mesi = int(round(mesi))
     if mesi < 1:
         raise ValueError("durata")
     return mesi
@@ -243,6 +250,12 @@ def _contenuto_confronto(risultati, i, tipo):
         el.append(("nota", "Scarto: quanto in più (+) o in meno (-) di questa"))
     return {"elementi": el, "barra": "ko"}
 
+def _tooltip_visibile(app):
+    try:
+        return bool(app.tooltip_win and app.tooltip_win.winfo_exists() and app.tooltip_win.winfo_viewable())
+    except tk.TclError:
+        return False
+
 def _disegna_proiezione(app, cv, serie, colore, testo, titolo, dettagli=()):
     cv.delete("all")
     w, h = max(cv.winfo_width(), 120), max(cv.winfo_height(), 80)
@@ -269,7 +282,7 @@ def _disegna_proiezione(app, cv, serie, colore, testo, titolo, dettagli=()):
             et = "'" + str(x["anno_solare"])[2:]
         if et:
             cv.create_text((x0 + x1) / 2, h - 10, text=et, fill=testo, font=("Arial", 8))
-    attuale = {"i": None}
+    attuale = {"i": None, "t": 0.0}
 
     def _chiudi(_e=None):
         if attuale["i"] is None:
@@ -284,10 +297,11 @@ def _disegna_proiezione(app, cv, serie, colore, testo, titolo, dettagli=()):
         if not 0 <= i < n:
             _chiudi()
             return
-        if i == attuale["i"]:
+        if i == attuale["i"] and (_tooltip_visibile(app) or time.monotonic() - attuale["t"] < 0.4):
             return
         _chiudi()
         attuale["i"] = i
+        attuale["t"] = time.monotonic()
         cv.itemconfigure(f"barra{i}", outline=testo, width=2)
         x, y = e.x_root, e.y_root
 
@@ -1621,7 +1635,7 @@ def calcolo_mutuo_prestito(self):
         validi = [i for i, r in enumerate(risultati) if r]
         base = validi[0] if validi else None
         migliore = min(validi, key=lambda k: risultati[k]["costo_totale"]) if len(validi) >= 2 else None
-        tree_analisi.heading("Risparmio Interessi", text=f"Risparmio vs Sim. {base + 1}" if base is not None else "Risparmio Interessi")
+        tree_analisi.heading("Risparmio Interessi", text=f"Risp. vs Sim. {base + 1}" if base is not None else "Risparmio")
         for i, res in enumerate(risultati):
             if not res:
                 continue
@@ -1649,7 +1663,7 @@ def calcolo_mutuo_prestito(self):
         w, h = cv.winfo_width(), cv.winfo_height()
         stato = getattr(cv, "_tip", None)
         if stato is None:
-            stato = cv._tip = {"k": None, "job": None, "firma": None}
+            stato = cv._tip = {"k": None, "job": None, "firma": None, "t": 0.0}
         firma = repr((w, h, voci, self.TEXT_COLOR, [contenuto(k) for k in range(len(voci))] if contenuto else None))
         if firma == stato["firma"]:
             return
@@ -1720,10 +1734,13 @@ def calcolo_mutuo_prestito(self):
 
         def _hover(e):
             k = _barra_sotto(e.x, e.y)
-            if k is None or k == stato["k"]:
+            if k is None:
+                return
+            if k == stato["k"] and (_tooltip_visibile(self) or time.monotonic() - stato["t"] < 0.4):
                 return
             _chiudi()
             stato["k"] = k
+            stato["t"] = time.monotonic()
             cv.itemconfigure(f"barra{k}", outline=testo)
             sinistra = cv.winfo_rootx() + int(aree[k][0])
             destra = cv.winfo_rootx() + int(aree[k][2])
@@ -1997,12 +2014,12 @@ def calcolo_mutuo_prestito(self):
                 linea = "─" * 117
                 contenuto_testo += linea + "\n"
                 contenuto_testo += (
-                    f"{'Rata Sostenibile (€)':<25} | {'Durata (anni)':>13} | "
+                    f"{'Rata Sostenibile (€)':<25} | {'Durata':>16} | "
                     f"{'Tasso Annuo (%)':>15} | {'Spese Mensili (€)':>17} | {'Capitale Massimo (€)':>21}\n"
                 )
                 contenuto_testo += linea + "\n"
                 contenuto_testo += (
-                    f"{_fmt_it(rs['rata_disp'], '<25,.2f')} | {rs['anni']:>13} | "
+                    f"{_fmt_it(rs['rata_disp'], '<25,.2f')} | {rs['anni']:>16} | "
                     f"{_fmt_it(rs['tasso'], '>15,.2f')} | {_fmt_it(rs['spese'], '>17,.2f')} | {_fmt_it(rs['capitale_max'], '>21,.2f')}\n"
                 )
                 if rs.get('rate_in_corso', 0) > 0:
@@ -2087,12 +2104,13 @@ def calcolo_mutuo_prestito(self):
         elif idx_notebook == idx_killer_tab:
             if has_killer:
                 import datetime
+                k_tot_per = getattr(self, 'killer_totali', {}).get('periodo', 1)
                 try:
                     def get_val_local(entry):
                         val = entry.get().strip().replace(",", ".")
                         return float(val) if val else 0.0
                     capitale_input = get_val_local(ent_k_residuo)
-                    mesi_input     = int(get_val_local(ent_k_mesi))
+                    mesi_input     = -(-_parse_durata_mesi(ent_k_mesi.get(), "rate", k_tot_per) // k_tot_per)
                     rata_input     = get_val_local(ent_k_rata)
                     tasso_input    = get_val_local(ent_k_tasso)
                     extra_s_input  = get_val_local(ent_k_extra_subito)
@@ -2288,6 +2306,21 @@ def calcolo_mutuo_prestito(self):
         btn_chiudi_rep.pack(side=tk.LEFT, padx=5)
         btn_chiudi_rep.bind("<Button-1>", lambda e: preview_window.destroy())
 
+    _k_mesi_auto = [None]
+
+    def _k_n_teorico(debito_k, tasso_k, rata_k, per_k):
+        import math
+        if debito_k <= 0 or rata_k <= 0 or tasso_k < 0:
+            return 0
+        i_k = tasso_k / 100 / 12 * per_k
+        if rata_k <= debito_k * i_k + 0.01:
+            raise ValueError("rata")
+        if i_k > 0:
+            n_k = -math.log(1 - i_k * debito_k / rata_k) / math.log(1 + i_k)
+        else:
+            n_k = debito_k / rata_k
+        return max(1, int(math.ceil(n_k - 0.02)))
+
     def calcola_ammortamento_killer():
         try:
             import datetime
@@ -2299,13 +2332,36 @@ def calcolo_mutuo_prestito(self):
             def get_val(entry):
                 val = entry.get().strip().replace(",", ".")
                 return float(val) if val else 0.0
-            if not ent_k_residuo.get().strip() or not ent_k_mesi.get().strip() or not ent_k_tasso.get().strip():
-                self.show_toast("Compila almeno Debito, Mesi e Tasso!")
+            per_calc = 3 if combo_k_periodo.get() == "Trimestrale" else 1
+            testo_mesi = ent_k_mesi.get().strip()
+            if testo_mesi and testo_mesi == _k_mesi_auto[0]:
+                testo_mesi = ""
+            if not ent_k_residuo.get().strip() or not ent_k_tasso.get().strip() or (not testo_mesi and not ent_k_rata.get().strip()):
+                self.show_toast("Compila Debito, Tasso e Rata (oppure le Rate Rimanenti)!")
                 return
             residuo_iniziale = get_val(ent_k_residuo)
-            mesi_rimanenti = int(get_val(ent_k_mesi))
             tasso_annuo = get_val(ent_k_tasso)
             rata_originale = get_val(ent_k_rata)
+            try:
+                n_teorico = _k_n_teorico(residuo_iniziale, tasso_annuo, rata_originale, per_calc)
+            except ValueError:
+                self.show_custom_warning("Errore Calcolo", "La rata è troppo bassa per coprire gli interessi!")
+                return
+            if testo_mesi:
+                mesi_rimanenti = -(-_parse_durata_mesi(testo_mesi, "rate", per_calc) // per_calc)
+                if n_teorico and abs(mesi_rimanenti - n_teorico) > max(3, 0.05 * n_teorico):
+                    self.show_custom_warning(
+                        "Rate e rata non coincidono",
+                        f"Hai indicato {mesi_rimanenti} rate, ma con questo debito, tasso e rata ne servono circa {n_teorico}.\n"
+                        "Correggi la rata, oppure premi «Calcola rate» (o svuota il campo) per usare il numero giusto.")
+                    return
+            else:
+                mesi_rimanenti = 0
+                if n_teorico:
+                    mesi_rimanenti = n_teorico
+                    ent_k_mesi.delete(0, tk.END)
+                    ent_k_mesi.insert(0, str(mesi_rimanenti))
+                    _k_mesi_auto[0] = str(mesi_rimanenti)
             extra_annuo = get_val(ent_k_extra_annuo)
             extra_subito = get_val(ent_k_extra_subito)
             if (residuo_iniziale <= 0 or mesi_rimanenti <= 0 or tasso_annuo < 0 or
@@ -2328,7 +2384,14 @@ def calcolo_mutuo_prestito(self):
             per = 3 if combo_k_periodo.get() == "Trimestrale" else 1
             rate_anno = 12 // per
             tasso_mensile = tasso_annuo / 100 / 12 * per
-            interessi_teorici_standard = (rata_originale * mesi_rimanenti) - residuo_iniziale
+            interessi_teorici_standard = 0.0
+            _d = residuo_iniziale
+            _n_senza_extra = 0
+            while _d > 0.01 and _n_senza_extra < 600:
+                _n_senza_extra += 1
+                _i = _d * tasso_mensile
+                interessi_teorici_standard += _i
+                _d = 0 if rata_originale - _i >= _d else _d - (rata_originale - _i)
             debito = residuo_iniziale
             tot_versato_killer = 0
             tot_interessi_killer = 0
@@ -2461,7 +2524,7 @@ def calcolo_mutuo_prestito(self):
                 'tot_interessi': tot_interessi_killer,
                 'interessi_senza_killer': interessi_teorici_standard,
                 'risparmio': risparmio_interessi,
-                'mesi_risparmiati': (mesi_rimanenti - mese_corrente) * per,
+                'mesi_risparmiati': (_n_senza_extra - mese_corrente) * per,
                 'periodo': per,
                 'prima_rata': k_sel["data"],
                 'rate': mese_corrente,
@@ -2471,7 +2534,8 @@ def calcolo_mutuo_prestito(self):
             testo_risultato = (
                 f"Strategia: {strategia}  📅 Termine: {freedom_date.upper()}\n"
                 f"🎯 Estinzione in {mese_corrente} rate {'trimestrali' if per == 3 else 'mensili'} (Risparmiati {self.killer_totali['mesi_risparmiati']} mesi)\n"
-                f"💰 Tot. Versato: {_fmt_it(tot_versato_killer)} €  📉 Interessi: {_fmt_it(tot_interessi_killer)} €  🚀 Risparmio: {_fmt_it(max(0, risparmio_interessi))} €"
+                f"💰 Tot. Versato: {_fmt_it(tot_versato_killer)} €  📉 Interessi: {_fmt_it(tot_interessi_killer)} €  🚀 Risparmio: {_fmt_it(max(0, risparmio_interessi))} €\n"
+                f"(senza extra: {_n_senza_extra} rate, {_fmt_it(interessi_teorici_standard)} € di interessi)"
             )
             lbl_k_risultato.config(text=testo_risultato, foreground="#2e7d32")
             dati_per_pop = self.killer_annuali.copy()
@@ -2527,6 +2591,23 @@ def calcolo_mutuo_prestito(self):
         except Exception as e:
             self.show_custom_warning("Errore", f"Controlla i dati: {str(e)}")
             
+    def killer_calcola_rate():
+        try:
+            if not ent_k_residuo.get().strip() or not ent_k_tasso.get().strip() or not ent_k_rata.get().strip():
+                self.show_toast("Compila Debito, Tasso e Rata!")
+                return
+            valori = [float(e.get().strip().replace(",", ".")) for e in (ent_k_residuo, ent_k_tasso, ent_k_rata)]
+            n_rate = _k_n_teorico(valori[0], valori[1], valori[2], 3 if combo_k_periodo.get() == "Trimestrale" else 1)
+        except ValueError:
+            self.show_custom_warning("Errore Calcolo", "Controlla i dati: la rata deve coprire gli interessi e i valori devono essere numeri.")
+            return
+        if not n_rate:
+            self.show_custom_warning("Dati non validi", "Debito e rata devono essere maggiori di zero e il tasso non negativo.")
+            return
+        ent_k_mesi.delete(0, tk.END)
+        ent_k_mesi.insert(0, str(n_rate))
+        _k_mesi_auto[0] = str(n_rate)
+
     def killer_calcola():
         scelta = combo_k_strategia.get()
         self.killer_confronto = None
@@ -2562,6 +2643,7 @@ def calcolo_mutuo_prestito(self):
     def reset_killer():
         ent_k_residuo.delete(0, tk.END)
         ent_k_mesi.delete(0, tk.END)
+        _k_mesi_auto[0] = None
         ent_k_tasso.delete(0, tk.END)
         ent_k_rata.delete(0, tk.END)
         ent_k_extra_annuo.delete(0, tk.END)
@@ -2652,7 +2734,7 @@ def calcolo_mutuo_prestito(self):
     btn_calcola_simulazioni.grid(row=7, column=0, columnspan=7, pady=10)
     btn_calcola_simulazioni.bind("<Button-1>", lambda e: calcola_tutte_simulazioni())
     img_reset = self.icone_gui.get("reset")
-    btn_reset_simulazioni = ttk.Label(simulazioni_frame, compound="left", image=img_reset, text=" Reset" if not img_reset else "", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(5, 5))
+    btn_reset_simulazioni = ttk.Label(simulazioni_frame, compound="left", image=img_reset, text=" Reset" if img_reset else "🔄 Reset", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(5, 5))
     btn_reset_simulazioni.grid(row=7, column=7, columnspan=3, pady=10, padx=5)
     btn_reset_simulazioni.bind("<Button-1>", lambda e: resetta_tutti_i_campi_simulazione())
     img_sim_fin = self.icone_gui.get("home")
@@ -2676,10 +2758,12 @@ def calcolo_mutuo_prestito(self):
         sub_notebook.add(analisi_frame, text="Riepilogo Analisi")
     tree_analisi = ttk.Treeview(analisi_frame, columns=("Scenario", "Capitale", "Durata", "Tasso", "TAEG indicativo", "Ammortamento Extra", "Costi Iniziali", "Rata Mensile", "Costo Totale", "Interessi Totali", "Risparmio Interessi"), show="headings")
     tree_analisi.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-    headings = {"Scenario": 100, "Capitale": 100, "Durata": 150, "Tasso": 70, "TAEG indicativo": 110, "Ammortamento Extra": 130, "Costi Iniziali": 100, "Rata Mensile": 100, "Costo Totale": 120, "Interessi Totali": 110, "Risparmio Interessi": 140}
+    headings = {"Scenario": 105, "Capitale": 105, "Durata": 215, "Tasso": 65, "TAEG indicativo": 85, "Ammortamento Extra": 105, "Costi Iniziali": 95, "Rata Mensile": 100, "Costo Totale": 115, "Interessi Totali": 115, "Risparmio Interessi": 130}
+    testi_intest = {"TAEG indicativo": "TAEG ind.", "Ammortamento Extra": "Ammort. extra", "Costi Iniziali": "Costi iniz.",
+                    "Risparmio Interessi": "Risparmio"}
     for col, width in headings.items():
-        tree_analisi.heading(col, text=col)
-        tree_analisi.column(col, width=width, anchor="center")
+        tree_analisi.heading(col, text=testi_intest.get(col, col))
+        tree_analisi.column(col, width=width, anchor="center", minwidth=215 if col == "Durata" else 60)
     trees_piani, labels_piani = [], []
     for i in range(6):
         tree, label = crea_tab_piano_ammortamento(sub_notebook, f"Simulazione {i+1}")
@@ -2709,7 +2793,10 @@ def calcolo_mutuo_prestito(self):
     rs_input_frame.pack(fill=tk.X, pady=5)
     ttk.Label(rs_input_frame, text="Rata Mensile Sostenibile (€):").grid(row=0, column=0, padx=5, sticky="w")
     ent_rs_rata = ttk.Entry(rs_input_frame, width=12); ent_rs_rata.grid(row=0, column=1, padx=5, pady=2)
-    ttk.Label(rs_input_frame, text="Durata (anni):").grid(row=0, column=2, padx=5, sticky="w")
+    ttk.Label(rs_input_frame, text="Durata:").grid(row=0, column=2, padx=5, sticky="w")
+    ttk.Label(rs_input_frame, foreground="gray", font=("Arial", 8),
+              text="Durata: scrivi gli anni (25, anche decimali come 7,5) oppure i mesi con la m (90m). Senza unità sono anni."
+              ).grid(row=4, column=0, columnspan=8, sticky="w", padx=5)
     ent_rs_anni = ttk.Entry(rs_input_frame, width=8); ent_rs_anni.grid(row=0, column=3, padx=5, pady=2)
     ttk.Label(rs_input_frame, text="Tasso Annuo (%):").grid(row=0, column=4, padx=5, sticky="w")
     ent_rs_tasso = ttk.Entry(rs_input_frame, width=8); ent_rs_tasso.grid(row=0, column=5, padx=5, pady=2)
@@ -2797,19 +2884,25 @@ def calcolo_mutuo_prestito(self):
     _rs_var_rata.trace_add("write", lambda *_: _rs_aggiorna_margine())
     var_rs_detrai.trace_add("write", lambda *_: _rs_aggiorna_margine())
         
-    ttk.Label(rs_input_frame, text="(precompilate dallo storico)", foreground="gray").grid(row=2, column=4, columnspan=2, padx=5, sticky="w")
+    ttk.Label(rs_input_frame, text="(media degli ultimi 12 mesi)", foreground="gray").grid(row=2, column=4, columnspan=2, padx=5, sticky="w")
     img_rs_calcola = self.icone_gui.get("aggiungi")
     btn_rs_calcola = ttk.Label(rs_input_frame, compound="left", image=img_rs_calcola, text=" Calcola Capitale Massimo" if img_rs_calcola else "🏠 Calcola Capitale Massimo", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
     btn_rs_calcola.grid(row=3, column=0, columnspan=4, pady=10)
     img_rs_reset = self.icone_gui.get("cancella")
     btn_rs_reset = ttk.Label(rs_input_frame, compound="left", image=img_rs_reset, text=" Reset" if img_rs_reset else "🔄 Reset", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
     btn_rs_reset.grid(row=3, column=4, columnspan=2, pady=10, padx=2)
+    btn_rs_verifica = ttk.Label(rs_input_frame, compound="left", text="📈 Verifica nel tempo", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
+    btn_rs_verifica.grid(row=3, column=6, columnspan=2, pady=10, padx=2)
+    btn_rs_verifica.bind("<Button-1>", lambda e: _rs_verifica_nel_tempo())
     lbl_rs_risultato = ttk.Label(rata_sost_frame, text="Inserisci i dati e calcola", style="Verde.TLabel")
     lbl_rs_risultato.pack(pady=5)
     lbl_rs_verdetto = ttk.Label(rata_sost_frame, text="", font=("Arial", 10, "bold"))
     lbl_rs_verdetto.pack(pady=(0, 5))
     lbl_rs_dettaglio = ttk.Label(rata_sost_frame, text="", font=("Arial", 9, "bold"))
     lbl_rs_dettaglio.pack(pady=(0,5), fill=tk.X)
+    ttk.Label(rata_sost_frame, foreground="gray", font=("Arial", 8), wraplength=1000, justify="center",
+              text="Calcolo sul margine di oggi: entrate e spese restano costanti per tutta la durata. "
+                   "Per vedere cosa succede con inflazione, crescita del reddito e rialzo dei tassi usa «Verifica nel tempo».").pack(pady=(0, 5))
     tree_rs_frame = ttk.Frame(rata_sost_frame)
     tree_rs_frame.pack(fill=tk.BOTH, expand=True)
     tree_rs_piano = ttk.Treeview(tree_rs_frame, columns=("Rata", "Rata Mensile", "Quota Capitale", "Quota Interessi", "Debito Residuo"), show="headings")
@@ -2823,7 +2916,9 @@ def calcolo_mutuo_prestito(self):
     def calcola_rata_sostenibile():
         try:
             rata_disp = _rs_num(ent_rs_rata.get())
-            anni_rs   = int(ent_rs_anni.get().replace(",", ".").strip() or 0)
+            testo_durata = ent_rs_anni.get().strip()
+            mesi_rs = _parse_durata_mesi(testo_durata) if testo_durata else 0
+            anni_rs = mesi_rs / 12
             tasso_rs  = float(ent_rs_tasso.get().replace(",", ".").strip() or 0)
             spese_rs  = float(ent_rs_spese.get().replace(",", ".").strip() or 0)
             entrate_rs = _rs_num(ent_rs_entrate.get())
@@ -2861,7 +2956,6 @@ def calcolo_mutuo_prestito(self):
                 _rs_blocca("Non si può fare: la rata non è sostenibile.",
                            "Non si può fare: la rata non copre le spese mensili incluse.")
                 return
-            mesi_rs = anni_rs * 12
             tasso_mensile_rs = tasso_rs / 100 / 12
             if tasso_mensile_rs > 0:
                 capitale_max = rata_capitale * (1 - (1 + tasso_mensile_rs) ** -mesi_rs) / tasso_mensile_rs
@@ -2874,7 +2968,7 @@ def calcolo_mutuo_prestito(self):
                 )
             lbl_rs_risultato.config(
                 text=f"💰 Capitale Massimo Finanziabile: {_fmt_it(capitale_max)} €   "
-                     f"(rata {_fmt_it(rata_disp)} € su {anni_rs} anni al {_fmt_it(tasso_rs)} %)"
+                     f"(rata {_fmt_it(rata_disp)} € su {_durata_it(mesi_rs, False)} al {_fmt_it(tasso_rs)} %)"
                      + (f"   -   rate in corso {_fmt_it(rate_in_corso)} € + nuova rata {_fmt_it(rata_disp)} € = totale {_fmt_it(rate_in_corso + rata_disp)} € al mese" if rate_in_corso > 0 else "")
             )
             popola_piano(tree_rs_piano, capitale_max, anni_rs, mesi_rs, rata_capitale,
@@ -2882,7 +2976,7 @@ def calcolo_mutuo_prestito(self):
             self.rata_sostenibile_risultato = {
                 'rata_disp': rata_disp,
                 'rate_in_corso': rate_in_corso,
-                'anni': anni_rs,
+                'anni': _durata_it(mesi_rs, False),
                 'mesi': mesi_rs,
                 'tasso': tasso_rs,
                 'spese': spese_rs,
@@ -2917,6 +3011,9 @@ def calcolo_mutuo_prestito(self):
     ttk.Label(k_input_frame, text="Debito Residuo (€):").grid(row=0, column=0, padx=5, sticky="w")
     ent_k_residuo = ttk.Entry(k_input_frame, width=12); ent_k_residuo.grid(row=0, column=1, padx=5, pady=2)
     ttk.Label(k_input_frame, text="Rate Rimanenti:").grid(row=0, column=2, padx=5, sticky="w")
+    ttk.Label(k_input_frame, foreground="gray", font=("Arial", 8),
+              text="Rate Rimanenti è facoltativo: premi «Calcola rate» per ricavarle da debito, tasso e rata (o lascia il campo vuoto). Puoi anche scrivere il numero di rate (219) o una durata (7,5 anni, 90m)."
+              ).grid(row=4, column=0, columnspan=8, sticky="w", padx=5)
     ent_k_mesi = ttk.Entry(k_input_frame, width=8); ent_k_mesi.grid(row=0, column=3, padx=5, pady=2)
     ttk.Label(k_input_frame, text="Tasso Annuo (%):").grid(row=0, column=4, padx=5, sticky="w")
     ent_k_tasso = ttk.Entry(k_input_frame, width=8); ent_k_tasso.grid(row=0, column=5, padx=5, pady=2)
@@ -2935,6 +3032,9 @@ def calcolo_mutuo_prestito(self):
     img_killer = self.icone_gui.get("aggiungi")
     btn_killer = ttk.Label(k_input_frame, compound="left", image=img_killer, text=" Calcola Piano Killer" if img_killer else "🚀 Calcola Piano Killer", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
     btn_killer.grid(row=2, column=2, columnspan=2, pady=10)
+    btn_k_rate = ttk.Label(k_input_frame, compound="left", text="🧮 Calcola rate", background=self.COLOR_WIDGET_BG, foreground=self.TEXT_COLOR, cursor="hand2", padding=(10, 5))
+    btn_k_rate.grid(row=2, column=4, columnspan=2, pady=10, padx=2)
+    btn_k_rate.bind("<Button-1>", lambda e: killer_calcola_rate())
     btn_killer.bind("<Button-1>", lambda e: killer_calcola())
     k_sel = {"data": None}
     img_k_piani = self.icone_gui.get("home")
@@ -2996,7 +3096,7 @@ def calcolo_mutuo_prestito(self):
     btn_reset_k.grid(row=2, column=6, columnspan=2, pady=10, padx=2)
     btn_reset_k.bind("<Button-1>", lambda e: reset_killer())
        
-    lbl_k_risultato = ttk.Label(killer_frame, text="Pronto per il calcolo", style="Verde.TLabel")
+    lbl_k_risultato = ttk.Label(killer_frame, text="Pronto per il calcolo", style="Verde.TLabel", justify="center", anchor="center")
     lbl_k_risultato.pack(pady=5)
     for _w in (combo_k_strategia, lbl_k_risultato):
         _w.bind("<Enter>", _k_popup_strategie, add="+")
@@ -3028,8 +3128,15 @@ def calcolo_mutuo_prestito(self):
                         uscite_per_mese[key] = uscite_per_mese.get(key, 0.0) + importo
         except Exception:
             pass
-        e_media = sum(entrate_per_mese.values()) / len(entrate_per_mese) if entrate_per_mese else 0.0
-        s_media = sum(uscite_per_mese.values()) / len(uscite_per_mese) if uscite_per_mese else 0.0
+        import datetime as _dt
+        oggi_s = _dt.date.today()
+        mese_corr = (oggi_s.year, oggi_s.month)
+        mesi_s = sorted(k for k in set(entrate_per_mese) | set(uscite_per_mese) if k < mese_corr)
+        if not mesi_s:
+            mesi_s = sorted(k for k in set(entrate_per_mese) | set(uscite_per_mese) if k <= mese_corr)
+        mesi_s = mesi_s[-12:]
+        e_media = sum(entrate_per_mese.get(k, 0.0) for k in mesi_s) / len(mesi_s) if mesi_s else 0.0
+        s_media = sum(uscite_per_mese.get(k, 0.0) for k in mesi_s) / len(mesi_s) if mesi_s else 0.0
         return e_media, s_media
 
     def _sost_rata_mensile(capitale, tasso_annuo_pct, anni):
@@ -3177,19 +3284,19 @@ def calcolo_mutuo_prestito(self):
 
     vcmd_sost_numero = (root.register(_sost_valida_numero), "%P")
 
-    def _sost_campo(parent, testo, default, tooltip=None):
+    def _sost_campo(parent, testo, default, tooltip=None, libero=False):
         cell = tk.Frame(parent, bg=self.COLOR_TOPLEVEL)
         _sost_lbl(cell, testo)
         var = tk.StringVar(value=default)
         ent = ttk.Entry(cell, textvariable=var, font=("Arial", 10), justify="center",
-                         width=_SOST_ENTRY_CHARS, validate="key", validatecommand=vcmd_sost_numero)
+                         width=_SOST_ENTRY_CHARS, **({} if libero else {"validate": "key", "validatecommand": vcmd_sost_numero}))
         ent.pack(fill=tk.X)
         if tooltip:
             _sost_tooltip(ent, tooltip)
         return cell, var, ent
 
-    def _sost_campo_grid(row, col, testo, default, tooltip=None):
-        cell, var, ent = _sost_campo(sost_grid, testo, default, tooltip)
+    def _sost_campo_grid(row, col, testo, default, tooltip=None, libero=False):
+        cell, var, ent = _sost_campo(sost_grid, testo, default, tooltip, libero)
         cell.grid(row=row, column=col, sticky="new",
                   padx=(0, 6) if col == 0 else (6, 0), pady=(0, 8))
         return var, ent
@@ -3204,8 +3311,9 @@ def calcolo_mutuo_prestito(self):
         tooltip="Importo del finanziamento richiesto.")
     var_sost_tasso, ent_sost_tasso = _sost_campo_grid(1, 1, "Tasso annuo (%)", "3,2",
         tooltip="Tasso d'interesse annuo del finanziamento.")
-    var_sost_durata, ent_sost_durata = _sost_campo_grid(2, 0, "Durata (anni)", "25",
-        tooltip="Durata del piano di ammortamento.")
+    var_sost_durata, ent_sost_durata = _sost_campo_grid(2, 0, "Durata", "25",
+        tooltip="Durata del piano di ammortamento. Scrivi gli anni (anche decimali, es. 7,5) oppure i mesi con la m (es. 90m). Senza unità sono anni. La simulazione procede per anni interi, quindi la durata viene arrotondata per eccesso: 90m diventa 8 anni.",
+        libero=True)
     var_sost_orizzonte, _ = _sost_campo_grid(
         2, 1, "Orizzonte (anni)", "10",
         tooltip="Quanti anni futuri mostrare nella simulazione (non può superare la durata del piano).")
@@ -3269,6 +3377,20 @@ def calcolo_mutuo_prestito(self):
         if not ids:
             lbl_sost_piani.config(text="Simulazione manuale")
 
+    def _rs_verifica_nel_tempo():
+        ris = getattr(self, "rata_sostenibile_risultato", None)
+        if not ris:
+            self.show_custom_warning("Verifica nel tempo", "Calcola prima il capitale massimo.")
+            return
+        _sost_applica_selezione([])
+        var_sost_entrate.set(ent_rs_entrate.get().strip())
+        var_sost_spese.set(ent_rs_spese_fisse.get().strip())
+        var_sost_capitale.set(str(int(round(ris["capitale_max"]))))
+        var_sost_tasso.set(f"{ris['tasso']:g}".replace(".", ","))
+        var_sost_durata.set(str(max(1, int(round(ris["mesi"] / 12)))))
+        notebook.select(sost_frame)
+        sost_calcola()
+
     def _sost_scegli_piani():
         from moduli.finanziamenti import _carica_fin, _status_fin
         oggi = datetime.date.today()
@@ -3328,11 +3450,16 @@ def calcolo_mutuo_prestito(self):
     sost_kpi_frame = tk.Frame(sost_col_dx, bg=self.COLOR_TOPLEVEL)
     sost_kpi_frame.pack(fill=tk.X, pady=(0, 8))
 
+    _sost_kpi_col = [0]
+
     def _sost_kpi(parent, etichetta, tooltip=None):
         f = tk.Frame(parent, bg=self.COLOR_TOPLEVEL, highlightbackground=self.TEXT_COLOR, highlightthickness=1)
-        f.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
+        col = _sost_kpi_col[0]
+        _sost_kpi_col[0] += 1
+        parent.grid_columnconfigure(col, weight=1, uniform="sost_kpi")
+        f.grid(row=0, column=col, sticky="nsew", padx=2)
         tk.Label(f, text=etichetta, bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
-                 font=("Arial", 8), anchor="w", wraplength=140, justify="left").pack(fill=tk.X, padx=6, pady=(5, 0))
+                 font=("Arial", 8), anchor="w", justify="left").pack(fill=tk.X, padx=6, pady=(5, 0))
         v = tk.Label(f, text="—", bg=self.COLOR_TOPLEVEL, fg=self.COLOR_HEADER,
                      font=("Arial", 12, "bold"), anchor="w")
         v.pack(fill=tk.X, padx=6, pady=(0, 6))
@@ -3433,7 +3560,79 @@ def calcolo_mutuo_prestito(self):
 
     _sost_dati_grafico = [None]
 
+    _sost_tip = {"k": None, "job": None, "t": 0.0, "aree": []}
+
+    def _sost_tip_chiudi():
+        if _sost_tip["job"]:
+            try:
+                cv_sost.after_cancel(_sost_tip["job"])
+            except tk.TclError:
+                pass
+            _sost_tip["job"] = None
+        if _sost_tip["k"] is None:
+            return
+        _sost_tip["k"] = None
+        try:
+            cv_sost.itemconfigure("contorno", outline="")
+            if self.tooltip_win and self.tooltip_win.winfo_exists():
+                self.tooltip_win.withdraw()
+        except tk.TclError:
+            pass
+
+    def _sost_contenuto_barra(r):
+        eur = lambda v: f"{_it(v)} €"
+        stati = {"g": "Margine sano", "y": "Da monitorare", "r": "A rischio"}
+        cls = {"g": "ok", "y": None, "r": "ko"}[r["stato"]]
+        el = [("titolo", "Oggi" if r["anno"] == 0 else f"Anno {r['anno']}"), ("sep",),
+              ("riga", " ", "Entrate", [eur(r["entrate"])], None, None),
+              ("riga", " ", "Spese fisse", [eur(r["spese"])], None, None),
+              ("riga", " ", "Rata", [eur(r["rata"])], None, None),
+              ("sep",),
+              ("riga", " ", "Residuo mensile", [eur(r["residuo"])], None, ["ko" if r["residuo"] < 0 else "ok"]),
+              ("riga", " ", "Rata / entrate", [f"{_it(r['pct'], 1)} %"], min(max(r["pct"] / 100, 0.0), 1.0), [cls]),
+              ("nota", stati[r["stato"]])]
+        return {"elementi": el, "barra": "ko"}
+
+    def _sost_barra_sotto(x, y):
+        return next((n for n, (a, b, c, d) in enumerate(_sost_tip["aree"]) if a <= x <= c and b <= y <= d), None)
+
+    def _sost_sorveglia():
+        _sost_tip["job"] = None
+        try:
+            px, py = cv_sost.winfo_pointerxy()
+            if cv_sost.winfo_viewable() and _sost_barra_sotto(px - cv_sost.winfo_rootx(), py - cv_sost.winfo_rooty()) == _sost_tip["k"]:
+                _sost_tip["job"] = cv_sost.after(150, _sost_sorveglia)
+            else:
+                _sost_tip_chiudi()
+        except tk.TclError:
+            pass
+
+    def _sost_hover(e):
+        righe = _sost_dati_grafico[0]
+        k = _sost_barra_sotto(e.x, e.y)
+        if k is None or not righe or k >= len(righe):
+            return
+        if k == _sost_tip["k"] and (_tooltip_visibile(self) or time.monotonic() - _sost_tip["t"] < 0.4):
+            return
+        _sost_tip_chiudi()
+        _sost_tip["k"] = k
+        _sost_tip["t"] = time.monotonic()
+        a = _sost_tip["aree"][k]
+        cv_sost.itemconfigure(f"barra{k}", outline=self.TEXT_COLOR)
+        sinistra = cv_sost.winfo_rootx() + int(a[0])
+        destra = cv_sost.winfo_rootx() + int(a[2])
+        alto = cv_sost.winfo_rooty()
+
+        def _posiziona(lw, lh):
+            px = destra + 12 if destra + 12 + lw <= cv_sost.winfo_screenwidth() else sinistra - 12 - lw
+            py = min(alto, cv_sost.winfo_screenheight() - lh - 40)
+            return max(px, 0), max(py, 0)
+        esegui_disegno_ricco(self, _sost_contenuto_barra(righe[k]), e.x_root, e.y_root, _posiziona)
+        _sost_tip["job"] = cv_sost.after(150, _sost_sorveglia)
+
     def _sost_disegna_grafico(righe):
+        _sost_tip_chiudi()
+        _sost_tip["aree"] = []
         cv_sost.delete("all")
         cw = cv_sost.winfo_width()
         ch = cv_sost.winfo_height()
@@ -3461,6 +3660,8 @@ def calcolo_mutuo_prestito(self):
             pct_disegno = _scala_pct(r["pct"])
             y0 = pad_t + (1 - pct_disegno / max_pct) * (ch - pad_t - pad_b)
             cv_sost.create_rectangle(x0, y0, x1, y1, fill=colori[r["stato"]], outline="")
+            cv_sost.create_rectangle(x0, y0, x1, y1, outline="", width=2, tags=("contorno", f"barra{i}"))
+            _sost_tip["aree"].append((pad_l + i * larghezza_col, pad_t, pad_l + (i + 1) * larghezza_col, ch))
             if r["pct"] > SOGLIA_CAP:
                 cv_sost.create_text((x0 + x1) / 2, y0 - 8, text=f"{_fmt_it(r['pct'], ',.0f')}%",
                                      font=("Arial", 7, "bold"), fill=colori[r["stato"]])
@@ -3492,7 +3693,7 @@ def calcolo_mutuo_prestito(self):
         capitale = _sost_numero(var_sost_capitale, 0.0)
         tasso = _sost_numero(var_sost_tasso, 0.0)
         try:
-            anni = max(1, min(50, int(_sost_numero(var_sost_durata, 1))))
+            anni = max(1, min(50, -(-_parse_durata_mesi(var_sost_durata.get()) // 12)))
         except ValueError:
             anni = 1
         try:
@@ -3636,6 +3837,7 @@ def calcolo_mutuo_prestito(self):
     btn_sost_calcola.bind("<Button-1>", lambda e: sost_calcola())
     btn_sost_reset.bind("<Button-1>", lambda e: sost_reset())
     var_sost_stress.trace_add("write", lambda *_: (_sost_toggle_stress(), sost_calcola()))
+    cv_sost.bind("<Motion>", _sost_hover)
     cv_sost.bind("<Configure>", lambda e: (_sost_disegna_grafico(_sost_dati_grafico[0]) if _sost_dati_grafico[0] else None))
 
     tk.Label(sost_frame, text="Stima indicativa a fini di pianificazione personale, non una valutazione creditizia.",
