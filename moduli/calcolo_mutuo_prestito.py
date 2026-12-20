@@ -2565,6 +2565,7 @@ def calcolo_mutuo_prestito(self):
                     table_frame = ttk.Frame(main_container)
                     table_frame.pack(fill=tk.BOTH, expand=True)
                     tree = ttk.Treeview(table_frame, columns=("a","as","e","r","s"), show="headings", height=12)
+                    tree._no_sort = True
                     tree.heading("a", text="Anno"); tree.heading("as", text="Solare")
                     tree.heading("e", text="Extra"); tree.heading("r", text="Risparmio Rate")
                     tree.heading("s", text="Impatto Reale")

@@ -1320,8 +1320,24 @@ def _popup_suggerisci_tutti(self, parent, righe, n, applica):
             ("BudAtt", "Mensile attuale (€)", 135, "e"), ("BudSug", "Mensile suggerito (€)", 150, "e"),
             ("AnnAtt", "Annuale attuale (€)", 130, "e"), ("AnnSug", "Annuale suggerito (€)", 150, "e"))
     tv = ttk.Treeview(fr, columns=[c[0] for c in cols], show="headings", selectmode="browse", height=12)
+    stato_ord = {"col": None, "inverso": False}
+    def ordina(col):
+        inverso = (not stato_ord["inverso"]) if stato_ord["col"] == col else False
+        stato_ord["col"], stato_ord["inverso"] = col, inverso
+        def chiave(k):
+            v = str(tv.set(k, col))
+            if col in ("Usa", "Categoria"):
+                return v.lower()
+            try:
+                return float(v.replace(".", "").replace(",", "."))
+            except ValueError:
+                return 0.0
+        for i, k in enumerate(sorted(tv.get_children(""), key=chiave, reverse=inverso)):
+            tv.move(k, "", i)
+        for cid, tit, _w, _a in cols:
+            tv.heading(cid, text=tit + ((" ▼" if inverso else " ▲") if cid == col else ""))
     for cid, tit, wd, anc in cols:
-        tv.heading(cid, text=tit)
+        tv.heading(cid, text=tit, command=lambda _c=cid: ordina(_c))
         tv.column(cid, width=wd, minwidth=40, anchor=anc, stretch=(cid == "Categoria"))
     sy = ttk.Scrollbar(fr, orient=tk.VERTICAL, style="Vertical.TScrollbar", command=tv.yview)
     tv.configure(yscrollcommand=sy.set)

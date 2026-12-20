@@ -1350,6 +1350,7 @@ def apri_dieta(self):
         tree_foot = ttk.Treeview(frame, columns=COL_PIANO, show="headings",
                                  style="Treeview", height=2, selectmode='browse')
         tree_foot.pack(fill="x", side="bottom")
+        tree_foot._no_sort = True
         for col, lbl, w in zip(COL_PIANO, COL_LABEL, COL_W_TV):
             tree_foot.heading(col, text="")
             anch = "w" if col in ("giorno","colazione","pranzo","cena","spuntino") else "center"
@@ -1358,6 +1359,7 @@ def apri_dieta(self):
                             yscrollcommand=vsb.set, style="Treeview", selectmode='browse')
         vsb.config(command=tree.yview)
         tree.pack(fill="both", expand=True)
+        tree._no_sort = True
         for col, lbl, w in zip(COL_PIANO, COL_LABEL, COL_W_TV):
             tree.heading(col, text=lbl)
             anch = "w" if col in ("giorno","colazione","pranzo","cena","spuntino") else "center"

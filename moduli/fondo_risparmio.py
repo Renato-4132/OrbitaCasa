@@ -534,6 +534,7 @@ def apri_fondo_risparmio(self):
         frm_tree.pack(fill="both", expand=True, padx=12, pady=(0, 4))
         cols = ("Mese", "Entrate", "Uscite", "Risparmio", "vs Media mensile")
         tree12 = ttk.Treeview(frm_tree, columns=cols, show="headings", height=7)
+        tree12._no_sort_cols = {"Mese"}
         for c in cols:
             tree12.heading(c, text=c)
         tree12.column("Mese",             width=140, anchor="w")
@@ -652,6 +653,7 @@ def apri_fondo_risparmio(self):
         cols_o = ("Nome", "Importo", "Entro", "Mesi", "Rata/mese",
                   "Fattibile", "Mesi realistici")
         tree_o = ttk.Treeview(frm_lista, columns=cols_o, show="headings", height=8)
+        tree_o._no_sort = True
         for c in cols_o:
             tree_o.heading(c, text=c)
         tree_o.column("Nome",            width=160, anchor="center")
@@ -740,6 +742,7 @@ def apri_fondo_risparmio(self):
         frm_t.pack(fill="x", padx=12, pady=(0, 4))
         cols_t = ("Mese", "Entrate", "Uscite", "Saldo", "Delta vs precedente")
         tree_t = ttk.Treeview(frm_t, columns=cols_t, show="headings", height=12)
+        tree_t._no_sort_cols = {"Mese"}
         for c in cols_t:
             tree_t.heading(c, text=c)
         tree_t.column("Mese",               width=150, anchor="w")

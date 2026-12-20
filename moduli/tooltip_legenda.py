@@ -254,7 +254,10 @@ def testo_tooltip_legenda(self, tipo):
               ("testo", "Rosso: Uscita", "red", "bold"),
               ("testo", "Giallo corsivo: futuro", "#E5C07B", "bold italic"),
               ("testo", "Rosso spento grassetto: oltre budget", "#C08081", "bold"),
-              ("testo", "Azzurro corsivo: pianificata", "#61AFEF", "bold italic")]
+              ("testo", "Azzurro corsivo: pianificata", "#61AFEF", "bold italic"),
+              ("sep",),
+              ("nota", "Clic sull'intestazione: ordina (2° clic: inverso)"),
+              ("nota", "e ripristina le larghezze originali delle colonne")]
         return {"elementi": el, "barra": None}
 
     if tipo == "misto":

@@ -1589,6 +1589,13 @@ def applica_modifiche_voci(spese, ids, categoria=None, adegua_tipo=False, catego
                     tipo_cambiato += 1
     return modificate, tipo_cambiato
 
+def _riapplica_ordine(self, tree, colonne):
+    for c in colonne:
+        t = str(tree.heading(c, "text"))
+        if t.endswith(" ▲") or t.endswith(" ▼"):
+            self.treeview_sort_column(tree, c, t.endswith(" ▼"))
+            return
+
 def costruisci_sposta_voci(self, parent, categoria=None, su_chiudi=None):
     PORTAFOGLIO_BANCARIO = _app.PORTAFOGLIO_BANCARIO
 
@@ -1794,12 +1801,23 @@ def costruisci_sposta_voci(self, parent, categoria=None, su_chiudi=None):
     tree.pack(side="left", fill="both", expand=True)
     sb.config(command=tree.yview)
     self.spese_treeview_sposta = tree
-    tree.heading("#0", text="Sel.", anchor="center")
+    stato_sel = {"inverso": False}
+    def ordina_sel():
+        stato_sel["inverso"] = not stato_sel["inverso"]
+        rango = {"[X]": 0, "[ ]": 1, "[–]": 2}
+        figli = sorted(tree.get_children(""), key=lambda k: rango.get(tree.item(k, "text"), 3),
+                       reverse=stato_sel["inverso"])
+        for i, k in enumerate(figli):
+            tree.move(k, "", i)
+        for c in colonne:
+            tree.heading(c, text=c, command=lambda _c=c: self.treeview_sort_column(tree, _c, False))
+    tree.heading("#0", text="Sel.", anchor="center", command=ordina_sel)
     tree.column("#0", width=40, anchor="center", stretch=False)
     larghezze = {"Giorno": 90, "Categoria": 150, "Descrizione": 220, "Tipo": 60, "Importo": 100,
                  "Conto": 110, "Metodo": 110, "Ora": 50, "Hashtag": 150}
     for c in colonne:
-        tree.heading(c, text=c, anchor="center")
+        tree.heading(c, text=c, anchor="center",
+                     command=lambda _c=c: self.treeview_sort_column(tree, _c, False))
         tree.column(c, width=larghezze[c], anchor="e" if c == "Importo" else ("w" if c in ("Giorno", "Categoria", "Descrizione") else "center"),
                     stretch=(c == "Descrizione"))
     tree.tag_configure("entrata", foreground="green")
@@ -1950,6 +1968,7 @@ def costruisci_sposta_voci(self, parent, categoria=None, su_chiudi=None):
         if not tree.get_children():
             tree.insert("", "end", iid="NO_DATA", text="", values=("", "Nessun movimento.", "", "", "", "", "", "", ""),
                         tags=("empty",))
+        _riapplica_ordine(self, tree, colonne)
         aggiorna_conta()
 
     def _imposta_sel(iid, stato):
@@ -2778,6 +2797,7 @@ def mostra_editor_memoria_categorie(self, event=None):
         for desc, cat in dati.items():
             if filtro.lower() in desc.lower() or filtro.lower() in cat.lower():
                 tree.insert("", "end", values=(desc, cat))
+        _riapplica_ordine(self, tree, colonne)
         lbl_count.config(text=f"{len(tree.get_children())} voci")
     cerca_var.trace_add("write", lambda *_: popola(cerca_var.get()))
     def apri_editor(desc_esistente="", cat_esistente=""):
