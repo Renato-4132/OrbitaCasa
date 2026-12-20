@@ -43,6 +43,46 @@ import urllib.request
 import tkinter as tk
 from tkinter import ttk, filedialog
 
+_tv_column_orig = ttk.Treeview.column
+_tv_heading_orig = ttk.Treeview.heading
+def _tv_column_tracciato(self, column, option=None, **kw):
+    if "width" in kw:
+        try:
+            self.__dict__.setdefault("_larghezze_def", {})[str(column)] = kw["width"]
+        except Exception:
+            pass
+    return _tv_column_orig(self, column, option, **kw)
+def ripristina_larghezze_colonne(tv):
+    for _c, _w in list(getattr(tv, "__dict__", {}).get("_larghezze_def", {}).items()):
+        try:
+            _tv_column_orig(tv, _c, width=_w)
+        except Exception:
+            pass
+def _tv_heading_larghezze(self, column, option=None, **kw):
+    if option is None and "command" not in kw and kw.get("text") and str(column) != "#0":
+        try:
+            if not _tv_heading_orig(self, column, "command"):
+                _f_ord = getattr(self._root(), "treeview_sort_column", None)
+                if callable(_f_ord):
+                    kw["command"] = lambda _tv=self, _c=column, _f=_f_ord: _f(_tv, _c, False)
+        except Exception:
+            pass
+    _cmd = kw.get("command")
+    if callable(_cmd):
+        try:
+            _d = self.__dict__.setdefault("_larghezze_def", {})
+            if str(column) not in _d:
+                _d[str(column)] = int(_tv_column_orig(self, column, "width"))
+        except Exception:
+            pass
+        def _cmd_larghezze(_orig=_cmd, _tv=self):
+            ripristina_larghezze_colonne(_tv)
+            return _orig()
+        kw["command"] = _cmd_larghezze
+    return _tv_heading_orig(self, column, option, **kw)
+ttk.Treeview.column = _tv_column_tracciato
+ttk.Treeview.heading = _tv_heading_larghezze
+
 import os as _os_id, hashlib as _hl_id
 _HASH_ISTANZA = _hl_id.sha1(_os_id.path.dirname(_os_id.path.abspath(__file__)).lower().encode("utf-8")).hexdigest()[:8]
 _ID_ISTANZA = f"OrbitaCasa.{_HASH_ISTANZA}"
@@ -4307,35 +4347,102 @@ class GestioneSpese(tk.Tk):
     
     # Ordina una colonna del Treeview: tenta ordinamento numerico, ricade su alfabetico in caso di errore        
     def treeview_sort_column(self, tv, col, reverse):
-        items = [(tv.set(k, col), k) for k in tv.get_children("")]
-
-        def to_float(v):
-            s = str(v).replace("€", "").strip()
-            s = s.replace(".", "").replace(",", ".")
-            return float(s or 0)
-        def to_date(v):
-            from datetime import datetime
-            s = str(v).strip()
-            for fmt in ("%d-%m-%Y", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y"):
-                try:
-                    return datetime.strptime(s, fmt)
-                except ValueError:
-                    continue
-            raise ValueError(f"Formato data non riconosciuto: {s!r}")
-        try:
-            items.sort(key=lambda t: to_float(t[0]), reverse=reverse)
-        except Exception:
+        import re as _re
+        from datetime import datetime as _dt
+        if getattr(tv, "_no_sort", False) or col in getattr(tv, "_no_sort_cols", ()):
+            return
+        def _val(k):
+            return tv.item(k, "text") if col == "#0" else tv.set(k, col)
+        items = [(_val(k), k) for k in tv.get_children("")]
+        _fissi_id = set()
+        for _tg in ("total_row", "totale", "media", "globale"):
             try:
-                items.sort(key=lambda t: to_date(t[0]), reverse=reverse)
+                _fissi_id.update(tv.tag_has(_tg))
             except Exception:
-                items.sort(key=lambda t: str(t[0]).lower(), reverse=reverse)
+                pass
+        fissi = [t for t in items if t[1] in _fissi_id]
+        if fissi:
+            items = [t for t in items if t[1] not in _fissi_id]
+
+        _VUOTI = {"", "—", "–", "-", "n/d", "n.d.", "nd", "n/a", "nuovo"}
+        _RX_NUM = _re.compile(r"^([+-]?)\s*[€$£]?\s*([+-]?)\s*(\d[\d.,]*|[.,]\d+)\s*(?:%|[A-Za-zµ°²³€$£]{1,12}(?:/[A-Za-zµ°²³]{1,12})?)?$")
+        def to_num(v):
+            s = str(v).strip().replace("\u00a0", " ")
+            neg = False
+            if s.startswith("(") and s.endswith(")"):
+                neg, s = True, s[1:-1].strip()
+            m = _RX_NUM.match(s)
+            if not m:
+                raise ValueError(s)
+            num = m.group(3)
+            if "," in num:
+                num = num.replace(".", "").replace(",", ".")
+            elif _re.fullmatch(r"\d{1,3}(\.\d{3})+", num):
+                num = num.replace(".", "")
+            x = float(num)
+            if "-" in (m.group(1), m.group(2)):
+                neg = not neg
+            return -x if neg else x
+        _FMT_DATA = ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%d-%m-%Y",
+                     "%d/%m/%y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
+        def to_date(v):
+            s = str(v).strip()
+            for fmt in _FMT_DATA:
+                try:
+                    return _dt.strptime(s, fmt)
+                except ValueError:
+                    pass
+            m = _re.fullmatch(r"(\d{1,2})/(\d{4})", s)
+            if m and 1 <= int(m.group(1)) <= 12:
+                return _dt(int(m.group(2)), int(m.group(1)), 1)
+            m = _re.fullmatch(r"(\d{1,2})/(\d{1,2})", s)
+            if m:
+                return _dt(2000, int(m.group(2)), int(m.group(1)))
+            m = _re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", s)
+            if m:
+                return _dt(2000, 1, 1, int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+            raise ValueError(s)
+
+        pieni = [t for t in items if str(t[0]).strip().lower() not in _VUOTI]
+        chiave = None
+        if pieni:
+            for conv in (to_num, to_date):
+                try:
+                    for t in pieni:
+                        conv(t[0])
+                    chiave = conv
+                    break
+                except Exception:
+                    pass
+        if chiave:
+            _MIN = float("-inf") if chiave is to_num else _dt.min
+            def k_(t):
+                return _MIN if str(t[0]).strip().lower() in _VUOTI else chiave(t[0])
+            items.sort(key=k_, reverse=reverse)
+        elif not pieni:
+            pass
+        else:
+            items.sort(key=lambda t: str(t[0]).lower(), reverse=reverse)
+        items = items + fissi
+        try:
+            _zebra = set(tv.tag_has("alt")) | set(tv.tag_has("norm"))
+        except Exception:
+            _zebra = set()
         for index, (_, k) in enumerate(items):
             tv.move(k, "", index)
+            if k in _zebra:
+                _tgs = tv.item(k, "tags")
+                if isinstance(_tgs, str):
+                    _tgs = (_tgs,)
+                tv.item(k, tags=tuple(("alt" if index % 2 == 0 else "norm") if _t in ("alt", "norm") else _t for _t in _tgs))
         for c in tv["columns"]:
             cur = tv.heading(c, "text")
             clean = cur.replace(" ▲", "").replace(" ▼", "")
             arrow = (" ▲" if not reverse else " ▼") if c == col else ""
             tv.heading(c, text=clean + arrow, command=lambda _c=c: self.treeview_sort_column(tv, _c, not reverse if _c == col else False))
+        if col == "#0":
+            cur = tv.heading("#0", "text")
+            tv.heading("#0", text=cur.replace(" ▲", "").replace(" ▼", "") + (" ▼" if reverse else " ▲"))
     
     # Restituisce il nome del mese in italiano dal numero, o il numero come stringa se fuori range    
     def get_month_name(self, month):
@@ -6542,7 +6649,7 @@ def _rb():
         pass
 def _rc():
     try:
-        E_H_B = "8cfeeedbc9707cd0cdc6dc9c03efb93849d4e834080705fa29eb97bbf39b9ddf"
+        E_H_B = "5a30a55c98c80f291c5299ef13fa8b307ccfc39ebfaa880359c6b26f53ef07c4"
         righe = open(__file__, "rb").readlines()
         contenuto = b"".join(r for r in righe if b"E_H_B" not in r)
         _h = hashlib.sha256(contenuto).hexdigest()
