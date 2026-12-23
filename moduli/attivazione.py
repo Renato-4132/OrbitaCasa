@@ -523,6 +523,10 @@ def apri_registrazione(self):
         btn_registra_frame.config(cursor="")
         btn_incolla.unbind("<Button-1>")
         btn_incolla.config(fg="#777777", cursor="")
+    tk.Label(win, text=("Hai già richiesto la licenza? Se arriva tramite i messaggi dell'app si registra da sola "
+                       "(controllo all'avvio e ogni ora). Se la ricevi per email, incollala qui sopra."),
+             bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 8),
+             wraplength=440, justify="center").pack()
     win.after(100, entry_key.focus_set)
     def _sync_iconify(e):
         if self.state() == 'iconic':
@@ -631,7 +635,9 @@ def apri_registrazione(self):
         tk.Label(d, text="Richiedi la tua licenza gratuita", bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR,
                  font=("Arial", 11, "bold")).pack(padx=20, pady=(16, 6))
         tk.Label(d, text=(f"Inserisci la tua email: riceverai la licenza gratuita entro {ATTESA_ORE} ore.\n"
-                          "Basta una sola richiesta, non serve reinviarla."),
+                          "Basta una sola richiesta, non serve reinviarla.\n"
+                          "L'app controlla da sola: se la licenza arriva tramite i suoi messaggi, si registra automaticamente. "
+                          "Se la ricevi per email, incollala nel campo KEY e premi «Registra»."),
                  bg=self.COLOR_TOPLEVEL, fg=self.TEXT_COLOR, font=("Arial", 9), wraplength=440,
                  justify="center").pack(padx=20, pady=(0, 10))
         tk.Label(d, text="La tua email (obbligatoria):", bg=self.COLOR_TOPLEVEL,
@@ -707,7 +713,8 @@ def apri_registrazione(self):
                 occupato["v"] = False
                 if esito_th["ok"]:
                     _salva_richiesta(cod, mail)
-                    stato.config(text=(f"✔ Richiesta inviata. Riceverai la licenza all'indirizzo indicato entro {ATTESA_ORE} ore."), fg="#43A047")
+                    stato.config(text=(f"✔ Richiesta inviata. Riceverai la licenza all'indirizzo indicato entro {ATTESA_ORE} ore. "
+                                       "Lascia l'app aperta o riaprila più tardi: può registrarsi da sola."), fg="#43A047")
                 else:
                     _grigio(btn_invia, False)
                     stato.config(text=("Richiesta NON inviata: controlla la connessione e riprova più tardi, oppure usa «Via email»."
