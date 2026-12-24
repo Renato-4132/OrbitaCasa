@@ -425,7 +425,7 @@ def show_info_app(self):
             "• Andamento Risparmio\n"
             "• Schedulatore Notifiche (Alt+X)\n"
             "• Calcolatore Inflazione (Alt+Y)\n"
-            "• Bilancio Grafico PDF (Alt+R)\n"
+            "• Bilancio Grafico PDF/Excel (Alt+R)\n"
             "\n 🏦 FINANZE\n"
             "• Portafoglio Bancario (Ctrl+S)\n"
             "• Portafoglio Investimenti (Alt+T)\n"

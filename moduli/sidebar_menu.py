@@ -162,7 +162,7 @@ SEZIONI = [
             V("Bilancio Mese",                  "calendario",   "export_month_detail"),
             V("Bilancio Anno",                  "report",       "export_anno_dettagliato"),
             V("Bilancio Storico Totale",        "report",       "export_storico_totale"),
-            V("Bilancio Grafico PDF",           "grafico_linea","genera_report_pdf"),
+            V("Bilancio Grafico PDF/Excel",           "grafico_linea","genera_report_pdf"),
             V("Analisi e Bilanci",              "report",       "popup_scelta_estratto"),
             V("Estratti per Metodo e Conti",    "ccv",          "apri_estratti_metodo"),
             V("Controllo Estratto Conto",       "check",        "apri_controllo_estratto", alias=("Riconciliazione", "Controllo Estratto")),

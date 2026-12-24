@@ -36,7 +36,7 @@ def genera_report_pdf(self):
         return
     sel = tk.Toplevel(self, bg=self.COLOR_TOPLEVEL)
     self._report_periodo_popup = sel
-    sel.title("Report PDF — Seleziona Periodo")
+    sel.title("Report PDF/Excel — Seleziona Periodo")
     sel.withdraw()
     self.update_idletasks()
     w, h = 700, 270
@@ -154,8 +154,18 @@ def genera_report_pdf(self):
                 self._generando_report = False
                 self.after(0, prog.destroy)
         threading.Thread(target=_genera, daemon=True).start()
+    def _avvia_excel(e=None):
+        from moduli.bilancio_excel import genera_bilancio_excel
+        a_da, a_a = sorted((int(anno_da_var.get()), int(anno_a_var.get())))
+        mese_idx = MESI_NOMI.index(mese_var.get())
+        sezioni = {k: v.get() for k, v in sezioni_var.items()}
+        conto_sel = conto_var.get()
+        conto_filtro = None if conto_sel == HOUSEHOLD_LABEL else conto_sel
+        sel.destroy()
+        genera_bilancio_excel(self, a_da, a_a, mese_idx, sezioni, conto_filtro)
     pulsanti = [
         ("report", " Genera PDF", _avvia,                  "LEFT"),
+        ("salva",  " Genera Excel", _avvia_excel,              "LEFT"),
         ("chiudi", " Annulla",    lambda e: sel.destroy(),  "RIGHT"),
     ]
     for ico, testo, cmd, lato in pulsanti:

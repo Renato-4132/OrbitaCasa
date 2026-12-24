@@ -504,7 +504,7 @@ def export_storico_totale(self):
     self.show_export_preview(text, default_filename="Report_Storico_Allargato.txt")
 
 # Finestra di Anteprima, Salvataggio e Stampa del Report Testuale
-def show_export_preview(self, content, default_filename=None):
+def show_export_preview(self, content, default_filename=None, csv_data=None):
     if hasattr(self, '_export_preview_win') and self._export_preview_win and self._export_preview_win.winfo_exists():
         self._export_preview_win.lift()
         self._export_preview_win.focus_force()
@@ -552,6 +552,37 @@ def show_export_preview(self, content, default_filename=None):
                 self.show_custom_info("Successo", f"PDF creato correttamente:\n{os.path.basename(file)}")
             except Exception as e:
                 self.show_custom_warning("Errore", f"Impossibile creare il PDF: {e}")
+
+    def save_as_csv():
+        import csv
+        intest, righe = csv_data
+        nome = os.path.splitext(default_filename or "Esportazione")[0] + ".csv"
+        file = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("File CSV", "*.csv")],
+            initialdir=EXPORT_FILES,
+            initialfile=nome,
+            title="Salva come CSV",
+            confirmoverwrite=False,
+            parent=preview)
+        if not file:
+            return
+        if os.path.exists(file) and not self.show_custom_askyesno(
+                "Sovrascrivere file?",
+                f"Il file '{os.path.basename(file)}' \nesiste già. Vuoi sovrascriverlo?"):
+            return
+        def pulisci(v):
+            v = str(v)
+            return "'" + v if v and v[0] in "=+-@\t\r" else v
+        try:
+            # utf-8-sig e ';' : Excel italiano apre il file senza conversioni
+            with open(file, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f, delimiter=";")
+                w.writerow(intest)
+                w.writerows([[pulisci(v) for v in riga] for riga in righe])
+            self.show_custom_info("Successo", f"CSV creato correttamente:\n{os.path.basename(file)}")
+        except Exception as e:
+            self.show_custom_warning("Errore", f"Impossibile creare il CSV: {e}")
 
     preview = tk.Toplevel(self, bg=self.COLOR_TOPLEVEL)
     preview.transient(self)
@@ -623,6 +654,7 @@ def show_export_preview(self, content, default_filename=None):
     for testo, ico, cmd, side in [
         ("  Salva TXT ", "salva", save_file, tk.LEFT),
         ("  Salva PDF ", "salva", save_as_pdf, tk.LEFT),
+        *([("  Salva CSV ", "salva", save_as_csv, tk.LEFT)] if csv_data else []),
         ("  Stampa ", "stampa", lambda: self._stampa_lista_diretta(content, self.show_custom_warning), tk.LEFT),
         ("  Chiudi ", "chiudi", preview.destroy, tk.RIGHT),
     ]:

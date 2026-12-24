@@ -20,7 +20,7 @@ CATALOGO = [
     ("Backup e Ripristino", "gestisci_backup_popup", "salva_B"),
     ("Bilancio Anno", "export_anno_dettagliato", "report_B"),
     ("Bilancio Giorno", "export_giorno_forzato", "report_B"),
-    ("Bilancio Grafico PDF", "genera_report_pdf", "report_B"),
+    ("Bilancio Grafico PDF/Excel", "genera_report_pdf", "report_B"),
     ("Bilancio Mese", "export_month_detail", "report_B"),
     ("Bilancio Storico Totale", "export_storico_totale", "report_B"),
     ("Calcolatore Inflazione", "apri_calcolatore_inflazione", "calcolatrice_B"),

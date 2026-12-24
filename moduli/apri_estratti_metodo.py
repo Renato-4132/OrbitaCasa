@@ -497,6 +497,20 @@ def apri_estratti_metodo(self, metodo=None, mese=None, anno=None, conto=None):
     if hasattr(self, "registra_refresh_finestra"):
         self.registra_refresh_finestra(win, _refresh_da_modifica_esterna)
 
+def _extra_csv(self, tree, iid, piani, voci):
+    import __main__ as _app
+    info = tree._metodo_lookup.get(iid, {})
+    id_ric = info.get("id_ricorrenza")
+    ric = getattr(self, "ricorrenze", {}).get(id_ric, {}).get("tipo", "Sì") if id_ric else ""
+    p = piani.get(info.get("id_spesa"))
+    pian = f"{p.get('nome', '')} ({_app._fmt_it(p.get('quota', 0))} x {p.get('mesi', '')} mesi)" if p else ""
+    voce = voci.get(info.get("id_spesa"))
+    pagamenti = ((campo(voce, "fairshare", None) or {}).get("pagamenti") or {}) if voce else {}
+    fair = ", ".join(f"{n}: {'pagato' if x.get('pagato') else 'da pagare'}" for n, x in pagamenti.items())
+    extra = [" ".join(info.get("hashtag") or []), ric, pian, fair,
+             "Sì" if "futuro" in tree.item(iid, "tags") else ""]
+    return extra
+
 def _esporta_estratti_metodo(self, tree, var_metodo, descr_filtri):
     import __main__ as _app
     metodo = var_metodo.get() or "Tutti i metodi"
@@ -545,5 +559,31 @@ def _esporta_estratti_metodo(self, tree, var_metodo, descr_filtri):
     contenuto = "\n".join(righe)
     oggi = datetime.date.today()
     nome_file = f"Estratti_{metodo_pagamento_pulito(metodo) if metodo != 'Tutti i metodi' else 'tutti'}_{oggi.strftime('%d-%m-%Y')}.txt"
-    self.show_export_preview(contenuto, nome_file)
+    # CSV impaginato come il PDF: intestazione, stesse colonne, totali in fondo
+    piani = {p.get("id_spesa_collegata"): p
+             for p in (getattr(self, "pianificate", None) or {}).get("piani", [])}
+    voci = {campo(x, "id_spesa", ""): x for lista in self.spese.values() for x in lista}
+    righe_csv = [
+        [f"Metodo: {metodo}"],
+        [f"Periodo: {periodo_str}"],
+        [],
+        ["Data", "Categoria", "Descrizione", "Entrata", "Uscita", "Conto", "Metodo",
+         "Hashtag", "Ricorrenza", "Pianificata", "FairShare", "Futuro"],
+    ]
+    for iid in tree.get_children():
+        v = [str(x) for x in tree.item(iid, "values")]
+        v += [""] * (7 - len(v))
+        righe_csv.append([
+            v[0], v[1], v[2],
+            v[3].replace("€", "").strip(), v[4].replace("€", "").strip(),
+            v[5], v[6],
+        ] + _extra_csv(self, tree, iid, piani, voci))
+    righe_csv += [
+        [],
+        ["", "", "Totale Entrate:", _app._fmt_it(tot_e), ""],
+        ["", "", "Totale Uscite:", "", _app._fmt_it(tot_u)],
+        ["", "", "Saldo:", _app._fmt_it(saldo, spec="+,.2f"), ""],
+    ]
+    intest_csv = ["ESTRATTI PER METODO DI PAGAMENTO E CONTI"]
+    self.show_export_preview(contenuto, nome_file, (intest_csv, righe_csv))
 

@@ -27,6 +27,7 @@ LIBRERIE_PIP_INFO = [
     ("PyMuPDF",      "Visualizzatore PDF"),
     ("pystray",      "System Tray (solo Windows)"),
     ("segno",        "Generatore QR"),
+    ("openpyxl",     "Esportazione Excel"),
     ("cryptography", "Crittografia SSL"),
     ("certifi",      "Certificati SSL"),
     ("yfinance",     "Mercati Finanziari"),

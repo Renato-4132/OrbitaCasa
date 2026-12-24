@@ -11,7 +11,7 @@ def _fmt_it(v, spec=",.2f"):
     s = format(v, spec)
     return s.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
-def _genera_report_pdf_core(self, anno_da=None, anno_a=None, mese_filtro=0, sezioni=None, conto_filtro=None):
+def _genera_report_pdf_core(self, anno_da=None, anno_a=None, mese_filtro=0, sezioni=None, conto_filtro=None, excel_file=None):
     import __main__ as _app
     PORTAFOGLIO_BANCARIO = _app.PORTAFOGLIO_BANCARIO
     import os
@@ -180,6 +180,10 @@ def _genera_report_pdf_core(self, anno_da=None, anno_a=None, mese_filtro=0, sezi
         except locale.Error:
             pass
     range_anni = f"{anni_lista[0]}-{anni_lista[-1]}" if anni_lista else str(anno_curr)
+    if excel_file:
+        from moduli.bilancio_excel import crea_excel
+        crea_excel(dict(locals()), excel_file)
+        return
     W, H        = 595, 842
     MARG        = 40
     C_BG        = (0.95, 0.97, 0.96)

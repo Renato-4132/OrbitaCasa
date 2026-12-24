@@ -63,7 +63,7 @@ SCORCIATOIE_GRUPPI = [
         ("<Alt-k>",           "Alt+K",        "export_month_detail",      "Export Mese"),
         ("<Alt-l>",           "Alt+L",        "export_anno_dettagliato",  "Export Anno"),
         ("<Alt-g>",           "Alt+G",        "export_storico_totale",    "Export Storico"),
-        ("<Alt-r>",           "Alt+R",        "genera_report_pdf",        "Report PDF"),
+        ("<Alt-r>",           "Alt+R",        "genera_report_pdf",        "Report PDF/Excel"),
         ("<Control-p>",       "Ctrl+P",       "anteprima_e_stampa_txt",   "Stampa TXT"),
         ("<Control-h>",       "Ctrl+H",       "chiedi_ia_database",       "Chiedi IA"),
         ("<Control-Shift-Y>", "Ctrl+Shift+Y", "analizza_andamento_ia",    "Bilancio IA"),
