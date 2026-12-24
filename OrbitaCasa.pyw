@@ -6649,7 +6649,7 @@ def _rb():
         pass
 def _rc():
     try:
-        E_H_B = "5a30a55c98c80f291c5299ef13fa8b307ccfc39ebfaa880359c6b26f53ef07c4"
+        E_H_B = "286f495df554b9a0fb44c5dd9cd8e62b9901f6ee237022a4e974e26c09a5ca6c"
         righe = open(__file__, "rb").readlines()
         contenuto = b"".join(r for r in righe if b"E_H_B" not in r)
         _h = hashlib.sha256(contenuto).hexdigest()
@@ -6687,6 +6687,7 @@ _SW_PKGS = [
     ("pystray",      "Icona nella barra"),
     ("yfinance",     "Mercati finanziari"),
     ("segno",        "Generazione QR code"),
+    ("openpyxl",     "Esportazione Excel"),
     ("cryptography", "Sicurezza SSL"),
     ("pywin32",      "Stampa su Windows"),
     ("tkinterdnd2",  "Trascina documenti"),
@@ -7045,6 +7046,23 @@ def install_segno():
             print(f"[{datetime.datetime.now().strftime('%H:%M:%S')}] ERRORE: Impossibile importare 'segno' dopo l'installazione.")
             sys.exit(1)
 segno = install_segno()
+
+def install_openpyxl():
+    try:
+        import openpyxl
+        return openpyxl
+    except ImportError:
+        _sw_avanza("openpyxl")
+        print(f"[{datetime.datetime.now().strftime('%H:%M:%S')}] 'openpyxl' non trovato. Installazione in corso...")
+        try:
+            _pip_install("openpyxl")
+            print(f"[{datetime.datetime.now().strftime('%H:%M:%S')}] 'openpyxl' installato con successo.")
+            import openpyxl
+            return openpyxl
+        except (subprocess.CalledProcessError, ImportError) as e:
+            print(f"[{datetime.datetime.now().strftime('%H:%M:%S')}] ERRORE: 'openpyxl' fallito: {e}")
+            return None
+install_openpyxl()
 
 def install_cryptography():
     try:
