@@ -115,9 +115,116 @@ def _decodifica_licenza(key, fernet=None, dati_reg=None):
         scadenza = (datetime.date.fromisoformat(scadenza) + datetime.timedelta(days=bonus)).isoformat()
     return dev, scadenza
 
+INVIO_IN_TEST = {
+    "NEW_INSTALL":       True,   # nuova installazione
+    "UPGRADE":           True,   # aggiornamento versione app
+    "MODULI_UPDATE":     False,  # aggiornamento moduli
+    "RICHIESTA_LICENZA": True,   # richiesta licenza
+    "LICENSED":          True,   # attivazione licenza
+}
+
+def _leggi_invio_in_test(path_locale):
+    valori = dict(INVIO_IN_TEST)
+    try:
+        with open(os.path.join(path_locale, "disabilita_sync_moduli.txt"), encoding="utf-8-sig", errors="ignore") as f:
+            for riga in f:
+                nome, sep, val = riga.split("#")[0].partition("=")
+                nome, val = nome.strip().upper(), val.strip()
+                if sep and nome in valori and val in ("0", "1"):
+                    valori[nome] = val == "1"
+    except OSError:
+        pass
+    return valori
+
+def gestisci_modalita_test(self, event=None):
+    import __main__ as _app
+    if not getattr(self, "_lic_master", False):
+        return "break"
+    esistente = getattr(self, "_win_test", None)
+    if esistente is not None and esistente.winfo_exists():
+        esistente.lift()
+        return "break"
+    percorso = os.path.join(_app.PATH_LOCALE, "disabilita_sync_moduli.txt")
+    attivo = os.path.isfile(percorso)
+    valori = _leggi_invio_in_test(_app.PATH_LOCALE)
+    bg, fg = self.COLOR_TOPLEVEL, self.TEXT_COLOR
+    win = tk.Toplevel(self, bg=bg)
+    self._win_test = win
+    win.title("Modalità test")
+    win.resizable(False, False)
+    win.transient(self)
+    tk.Label(win, text="Modalità test: " + ("ATTIVA" if attivo else "non attiva"),
+             bg=bg, fg=fg, font=("Arial", 11, "bold")).pack(padx=30, pady=(15, 5))
+    tk.Label(win, text="Spunta cosa inviare al modulo Google:",
+             bg=bg, fg=fg, font=("Arial", 9)).pack(padx=30, pady=(0, 8))
+    etichette = {
+        "NEW_INSTALL": "Nuova installazione",
+        "UPGRADE": "Aggiornamento versione",
+        "MODULI_UPDATE": "Aggiornamento moduli",
+        "RICHIESTA_LICENZA": "Richiesta licenza",
+        "LICENSED": "Attivazione licenza",
+    }
+    scelte = {}
+    for nome, testo in etichette.items():
+        scelte[nome] = tk.BooleanVar(win, value=valori[nome])
+        ttk.Checkbutton(win, text=testo, variable=scelte[nome]).pack(anchor="w", padx=40, pady=2)
+
+    def _salva():
+        try:
+            with open(percorso, "w", encoding="utf-8") as f:
+                f.write("# 1 = invia al modulo Google, 0 = non inviare\n")
+                for nome, var in scelte.items():
+                    f.write(f"{nome}={int(var.get())}\n")
+        except OSError as e:
+            self.show_toast(f"Impossibile salvare: {e}", duration=4000)
+            return
+        _app.DISABILITA_SYNC_MODULI_TEST = True
+        win.destroy()
+        self.show_toast("Modalità test attiva.", duration=3000)
+
+    def _elimina():
+        try:
+            os.remove(percorso)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            self.show_toast(f"Impossibile eliminare: {e}", duration=4000)
+            return
+        _app.DISABILITA_SYNC_MODULI_TEST = False
+        win.destroy()
+        self.show_toast("Modalità test disattivata.", duration=3000)
+
+    barra = tk.Frame(win, bg=bg)
+    barra.pack(padx=15, pady=15)
+    for icona, emoji, testo, comando in (
+        ("salva", "💾", "Salva e attiva", _salva),
+        ("cancella", "🗑", "Elimina file", _elimina),
+        ("chiudi", "✖", "Annulla", win.destroy),
+    ):
+        img = self.icone_gui.get(icona)
+        lbl = tk.Label(barra, image=img or "", text=(" " if img else emoji + " ") + testo,
+                       compound="left", bg=bg, fg=fg, cursor="hand2", font=("Arial", 9, "bold"))
+        lbl.pack(side="left", padx=10)
+        lbl.bind("<Button-1>", lambda e, c=comando: c())
+    win.bind("<Escape>", lambda e: win.destroy())
+    win.update_idletasks()
+    x = self.winfo_rootx() + (self.winfo_width() - win.winfo_reqwidth()) // 2
+    y = self.winfo_rooty() + (self.winfo_height() - win.winfo_reqheight()) // 2
+    win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+    win.wait_visibility()
+    win.grab_set()
+    win.focus_force()
+    return "break"
+
 def verify_environment_update(self, tipo_install="UNKNOWN", rating=0, provenienza="", contatto=""):
     import __main__ as _app
     _app._ultimo_errore_invio = ""
+    if getattr(_app, "DISABILITA_SYNC_MODULI_TEST", False):
+        for prefisso, invia in _leggi_invio_in_test(_app.PATH_LOCALE).items():
+            if tipo_install.replace(" ", "_").startswith(prefisso) and not invia:
+                _app._ultimo_errore_invio = "Modalità test attiva: invio disattivato"
+                print(f"[TEST] Invio al modulo Google bloccato ({tipo_install})")
+                return False
     VERSION = _app.VERSION
     _get_device_id = _app._get_device_id
     try:
@@ -180,6 +287,7 @@ def _versione_inferiore(nuova, salvata):
 
 def verify_environment(self):
     import __main__ as _app
+    self.bind_all("<Control-Shift-F12>", lambda e: gestisci_modalita_test(self, e))
     DB_DIR = _app.DB_DIR
     VERSION = _app.VERSION
     NAME = _app.NAME
