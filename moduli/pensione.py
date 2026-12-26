@@ -15,10 +15,91 @@ def _fmt_it(v, spec=",.2f"):
 TIPI_VERSAMENTO   = ["TFR", "Lavoratore", "Datore di Lavoro", "Volontario"]
 TIPI_RISCATTO     = ["Anticipazione", "Riscatto Parziale", "Riscatto Totale", "Trasferimento ad altro fondo"]
 TIPI_PIANO        = ["Negoziale", "Aperto", "PIP"]
-LIMITE_DEDUCIBILE_ANNUO = 5164.57
 ALIQUOTA_PRESTAZIONE_BASE = 0.15
 ALIQUOTA_PRESTAZIONE_MIN  = 0.09
 RIDUZIONE_ALIQUOTA_ANNUA  = 0.003
+
+
+def _limite_deducibile(anno):
+    # L. 199/2025: dal periodo d'imposta 2026 il tetto passa da 5.164,57 a 5.300 euro
+    return 5300.00 if anno >= 2026 else 5164.57
+
+
+def _netto_prestazione(capitale, versato_netto, aliquota):
+    # L'imposta in uscita non colpisce i rendimenti, gia' tassati nel fondo
+    imponibile = max(min(capitale, versato_netto), 0.0)
+    return capitale - imponibile * aliquota
+
+# Rendimenti medi annui netti % 2016-2025 (fonte COVIP): da aggiornare ogni anno
+DATI_RENDIMENTI_AL = "31-12-2025"
+RENDIMENTI_FONDI = [
+    ("Negoziale", "Media Garantito", 0.7),
+    ("Negoziale", "Media Obbligazionario puro", 0.5),
+    ("Negoziale", "Media Obbligazionario misto", 2.6),
+    ("Negoziale", "Media Bilanciato", 2.7),
+    ("Negoziale", "Media Azionario", 4.8),
+    ("Negoziale", "Cometa Monetario Plus", 0.51),
+    ("Negoziale", "Cometa Reddito", 1.92),
+    ("Negoziale", "Cometa Crescita", 3.43),
+    ("Negoziale", "Fonchim Crescita", 4.60),
+    ("Negoziale", "Fon.Te. Dinamico", 4.91),
+    ("Negoziale", "Telemaco Bilanciato Dinamico", 4.63),
+    ("Aperto", "Media Garantito", 0.6),
+    ("Aperto", "Media Obbligazionario puro", 0.1),
+    ("Aperto", "Media Obbligazionario misto", 0.8),
+    ("Aperto", "Media Bilanciato", 2.9),
+    ("Aperto", "Media Azionario", 5.1),
+    ("Aperto", "Amundi Secondapensione Espansione ESG", 5.36),
+    ("Aperto", "Allianz Insieme Linea Azionaria", 7.48),
+    ("Aperto", "Fideuram Crescita", 5.01),
+]
+
+
+def _montante_con_contributi(ral, anni, crescita, rend, quota, pct_extra):
+    montante = 0.0
+    for i in range(anni):
+        base = ral * (1 + crescita) ** i
+        montante = max(montante * (1 + rend) + base * (0.0691 + pct_extra) - quota, 0.0)
+    return montante
+
+
+def _contributi(ral, anni, crescita, pct_tuo, pct_datore, irpef):
+    # Ritorna: totale versato tassabile in uscita e costo netto annuo del tuo contributo
+    tassabile, costi = 0.0, []
+    for i in range(anni):
+        base = ral * (1 + crescita) ** i
+        tuo, datore = base * pct_tuo, base * pct_datore
+        dedotto = min(tuo, max(5300.0 - datore, 0.0))
+        tassabile += base * 0.0691 + datore + dedotto
+        costi.append(tuo - dedotto * irpef)
+    return tassabile, costi
+
+
+def _montante_costi(costi, rend):
+    montante = 0.0
+    for c in costi:
+        montante = montante * (1 + rend) + c
+    return montante
+
+
+def _montante_tfr(ral, anni, crescita, rend, quota=0.0):
+    montante = totale = 0.0
+    for i in range(anni):
+        tfr = ral * 0.0691 * (1 + crescita) ** i
+        totale += tfr
+        montante = max(montante * (1 + rend) + tfr - quota, 0.0)
+    return montante, totale
+
+
+def _aliquota_tfr_azienda(totale, anni):
+    # Tassazione separata: aliquota media IRPEF 2026 sul reddito di riferimento, minimo 23%
+    rif = totale / anni * 12
+    if rif <= 28000:
+        return 0.23
+    imposta = 28000 * 0.23 + (min(rif, 50000) - 28000) * 0.33 + max(rif - 50000, 0) * 0.43
+    return imposta / rif
+
+
 COLORE_VERSATO    = "#4A90D9"
 COLORE_CONTROVAL  = "#50C878"
 COLORE_TFR_TEO    = "#C45E00"
@@ -140,6 +221,7 @@ def apri_fondo_pensione(self):
     tab_vers  = tk.Frame(nb, bg=bg)
     tab_valor = tk.Frame(nb, bg=bg)
     tab_risc  = tk.Frame(nb, bg=bg)
+    tab_conv  = tk.Frame(nb, bg=bg)
 
     def _add_tab(frame, ico_key, testo):
         img = self.icone_gui.get(ico_key)
@@ -152,6 +234,7 @@ def apri_fondo_pensione(self):
     _add_tab(tab_vers,  "saldo",         "Versamenti")
     _add_tab(tab_valor, "grafico_linea", "Valorizzazioni")
     _add_tab(tab_risc,  "reset_campo",   "Riscatti/Anticipazioni")
+    _add_tab(tab_conv,  "report",        "Confronto TFR")
 
     bar_bottom = tk.Frame(win, bg=bg)
     bar_bottom.pack(fill=tk.X, side=tk.BOTTOM, pady=(4, 8))
@@ -189,7 +272,7 @@ def apri_fondo_pensione(self):
         )
         anni_iscr_oggi = _anni_iscrizione(oggi)
         aliquota_oggi = _aliquota_prestazione(anni_iscr_oggi)
-        controvalore_netto_oggi = controvalore * (1 - aliquota_oggi)
+        controvalore_netto_oggi = _netto_prestazione(controvalore, tot_versato - tot_riscattato, aliquota_oggi)
         return {
             "per_tipo":            per_tipo,
             "tot_versato":         tot_versato,
@@ -265,7 +348,8 @@ def apri_fondo_pensione(self):
         capitale += capitale * tasso_netto * frazione + vers_annuo * frazione
         anni_iscr_a_pensione = _anni_iscrizione(data_pens)
         aliquota = _aliquota_prestazione(anni_iscr_a_pensione)
-        capitale_netto = capitale * (1 - aliquota)
+        capitale_netto = _netto_prestazione(
+            capitale, tot["tot_versato"] - tot["tot_riscattato"] + vers_annuo * anni_mancanti, aliquota)
         return {
             "anni_mancanti":         anni_mancanti,
             "capitale_lordo":        capitale,
@@ -497,11 +581,22 @@ def apri_fondo_pensione(self):
         for t in TIPI_VERSAMENTO:
             kpi_box(frm_kpi2, f"Versato — {t}", f"€ {_fmt_it(tot['per_tipo'].get(t, 0))}")
 
-        if tot["tot_deducibile_anno"] > LIMITE_DEDUCIBILE_ANNUO:
+        ultima = tot["ultima_valorizz"]
+        if ultima:
+            d_ult = _key_data_str(ultima.get("data", ""))
+            vecchio = (datetime.date.today() - d_ult).days > 90
+            tk.Label(tab_dash,
+                     text=f"{'⚠ ' if vecchio else ''}Controvalore aggiornato al {ultima.get('data', '?')}"
+                          f"{' (più di 3 mesi fa: inserisci una nuova valorizzazione)' if vecchio else ''}",
+                     font=("Arial", 8, "bold"), bg=bg, fg=self.COLOR_ORANGE if vecchio else fg,
+                     anchor="w").pack(fill="x", padx=12, pady=(6, 0))
+
+        limite = _limite_deducibile(datetime.date.today().year)
+        if tot["tot_deducibile_anno"] > limite:
             tk.Label(tab_dash,
                      text=f"⚠ Superato il limite deducibile {datetime.date.today().year}: "
                           f"€ {_fmt_it(tot['tot_deducibile_anno'])} versati (lavoratore + datore + volontari) "
-                          f"contro un tetto di € {_fmt_it(LIMITE_DEDUCIBILE_ANNUO)}.",
+                          f"contro un tetto di € {_fmt_it(limite)}.",
                      font=("Arial", 8, "bold"), bg=bg, fg=self.COLOR_ORANGE,
                      anchor="w").pack(fill="x", padx=12, pady=(6, 0))
 
@@ -897,6 +992,290 @@ def apri_fondo_pensione(self):
 
         threading.Thread(target=_run, daemon=True).start()
 
+    def _carica_rendimenti():
+        try:
+            dati = db.get("rendimenti")
+            if not dati:
+                with open(os.path.join(DB_DIR, "fondi_rendimenti.json"), encoding="utf-8") as f:
+                    dati = json.load(f)
+            if _key_data_str(dati["al"]) >= _key_data_str(DATI_RENDIMENTI_AL):
+                return dati["al"], [(str(t), str(n), float(r)) for t, n, r in dati["fondi"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return DATI_RENDIMENTI_AL, RENDIMENTI_FONDI
+
+    def _modifica_rendimenti(after):
+        dlg = tk.Toplevel(win)
+        dlg.title("Modifica rendimenti")
+        dlg.configure(bg=bg)
+        dlg.transient(win)
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        al, fondi = _carica_rendimenti()
+        top = tk.Frame(dlg, bg=bg)
+        top.pack(fill="x", padx=12, pady=(10, 4))
+        tk.Label(top, text="Dati aggiornati al (gg-mm-aaaa):", font=("Arial", 9, "bold"), bg=bg, fg=fg).pack(side="left")
+        v_al = tk.StringVar(value=al)
+        ent_al = ttk.Entry(top, textvariable=v_al, width=14,
+                           validate="key", validatecommand=(dlg.register(_valida_data), "%P"))
+        ent_al.pack(side="left", padx=(6, 0))
+        img_cal = self.icone_gui.get("calendario")
+        lbl_cal = tk.Label(top, image=img_cal, cursor="hand2", bg=bg, fg=fg)
+        if img_cal:
+            lbl_cal.image = img_cal
+        lbl_cal.pack(side="left", padx=(4, 0))
+        lbl_cal.bind("<Button-1>", lambda e: self.mostra_calendario_popup_semplice(ent_al, v_al))
+
+        area = tk.Frame(dlg, bg=bg)
+        area.pack(fill="both", expand=True, padx=12, pady=4)
+        cvs = tk.Canvas(area, bg=bg, highlightthickness=0, width=620, height=400)
+        sb = ttk.Scrollbar(area, orient="vertical", command=cvs.yview)
+        cvs.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cvs.pack(side="left", fill="both", expand=True)
+        griglia = tk.Frame(cvs, bg=bg)
+        cvs.create_window((0, 0), window=griglia, anchor="nw")
+        griglia.bind("<Configure>", lambda e: cvs.configure(scrollregion=cvs.bbox("all")))
+        dlg.bind("<Button-4>", lambda e: cvs.yview_scroll(-3, "units"))
+        dlg.bind("<Button-5>", lambda e: cvs.yview_scroll(3, "units"))
+        dlg.bind("<MouseWheel>", lambda e: cvs.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        caselle = []
+        n_riga = [0]
+
+        def aggiungi_riga(tipo="Negoziale", nome="", rend=""):
+            v_t, v_n, v_r = tk.StringVar(value=tipo), tk.StringVar(value=nome), tk.StringVar(value=rend)
+            n_riga[0] += 1
+            celle = [
+                ttk.Combobox(griglia, textvariable=v_t, values=["Negoziale", "Aperto"], state="readonly",
+                             width=11, style="Border.TCombobox"),
+                ttk.Entry(griglia, textvariable=v_n, width=38),
+                ttk.Entry(griglia, textvariable=v_r, width=8, justify="right"),
+                tk.Label(griglia, text="✖", cursor="hand2", bg=bg, fg=self.COLOR_RED),
+            ]
+            for col, cella in enumerate(celle):
+                cella.grid(row=n_riga[0], column=col, sticky="ew", padx=3, pady=1)
+            voce = (v_t, v_n, v_r)
+            caselle.append(voce)
+
+            def togli(e):
+                caselle.remove(voce)
+                for cella in celle:
+                    cella.destroy()
+
+            celle[-1].bind("<Button-1>", togli)
+
+        def riempi(righe):
+            for w in griglia.winfo_children():
+                w.destroy()
+            caselle.clear()
+            for col, (testo, lato) in enumerate((("Tipo", "w"), ("Fondo / comparto", "w"), ("Rend. %", "e"))):
+                tk.Label(griglia, text=testo, font=("Arial", 9, "bold"),
+                         bg=bg, fg=fg).grid(row=0, column=col, sticky=lato, padx=3)
+            for t, n, r in righe:
+                aggiungi_riga(t, n, str(r).replace(".", ","))
+            cvs.yview_moveto(0)
+
+        def nuova_riga():
+            aggiungi_riga()
+            dlg.update_idletasks()
+            cvs.yview_moveto(1)
+
+        def salva():
+            data = v_al.get().strip()
+            if _key_data_str(data) == datetime.date.min:
+                self.show_toast("Data non valida.")
+                return
+            nuovi = []
+            for i, (v_t, v_n, v_r) in enumerate(caselle, 1):
+                tipo, nome, rend = v_t.get(), v_n.get().strip(), v_r.get().strip()
+                if not nome and not rend:
+                    continue
+                try:
+                    rend = float(rend.replace(",", "."))
+                    if not nome or not -50 <= rend <= 50:
+                        raise ValueError
+                except ValueError:
+                    self.show_toast(f"Errore alla riga {i}: controlla nome e rendimento.")
+                    return
+                nuovi.append((tipo, nome, rend))
+            if _key_data_str(data) < _key_data_str(DATI_RENDIMENTI_AL):
+                self.show_toast(f"La data non puo' essere precedente al {DATI_RENDIMENTI_AL}.")
+                return
+            db["rendimenti"] = {"al": data, "fondi": nuovi}
+            salva_db(db)
+            dlg.destroy()
+            after()
+
+        def predefiniti():
+            v_al.set(DATI_RENDIMENTI_AL)
+            riempi(RENDIMENTI_FONDI)
+
+        riempi(fondi)
+        frm_b = tk.Frame(dlg, bg=bg)
+        frm_b.pack(pady=(4, 8))
+        _btn(frm_b, "aggiungi", "Aggiungi fondo", nuova_riga, padx=12)
+        _btn(frm_b, "reset_campo", "Ripristina predefiniti", predefiniti, padx=12)
+        _btn(frm_b, "salva", "Salva", salva, padx=12)
+        _btn(frm_b, "chiudi", "Chiudi", dlg.destroy, padx=12)
+        dlg.update_idletasks()
+        dlg.geometry(f"+{win.winfo_rootx() + 300}+{win.winfo_rooty() + 60}")
+
+    def _build_conviene():
+        frm = tk.Frame(tab_conv, bg=bg)
+        frm.pack(fill="x", padx=12, pady=(10, 4))
+
+        salvati = db.get("conviene", {})
+        campi = {}
+
+        def campo(chiave, testo, valore, riga, col):
+            tk.Label(frm, text=testo, font=("Arial", 9, "bold"), bg=bg, fg=fg).grid(row=riga, column=col, sticky="e", padx=(8, 4), pady=2)
+            v = tk.StringVar(value=salvati.get(chiave, valore))
+            ttk.Entry(frm, textvariable=v, width=8).grid(row=riga, column=col + 1, sticky="w")
+            campi[chiave] = v
+            return v
+
+        v_ral    = campo("ral", "RAL €:", "30000", 0, 0)
+        v_anni   = campo("anni", "Anni:", "30", 0, 2)
+        v_cresc  = campo("crescita", "Crescita stipendio %:", "1,0", 0, 4)
+        v_tfr    = campo("rend_tfr", "Rendimento netto TFR %:", "2,5", 0, 6)
+        v_quota  = campo("quota", "Quota annua fondo €:", "20", 0, 8)
+        v_tuo    = campo("tuo", "Tuo contributo %:", "0", 1, 0)
+        v_datore = campo("datore", "Datore % (negoziali):", "0", 1, 2)
+        v_irpef  = campo("irpef", "Aliquota IRPEF %:", "33", 1, 4)
+        tk.Label(frm, text="Tipo:", font=("Arial", 9, "bold"), bg=bg, fg=fg).grid(row=1, column=6, sticky="e", padx=(8, 4))
+        v_filtro = tk.StringVar(value="Tutti")
+        cmb = ttk.Combobox(frm, textvariable=v_filtro, values=["Tutti", "Negoziale", "Aperto"],
+                           state="readonly", width=11, style="Border.TCombobox")
+        cmb.grid(row=1, column=7, sticky="w")
+
+        lbl_esito = tk.Label(tab_conv, font=("Arial", 10, "bold"), bg=bg, fg=fg, anchor="w")
+        lbl_esito.pack(fill="x", padx=12, pady=6)
+
+        frm_tab = tk.Frame(tab_conv, bg=bg)
+        frm_tab.pack(fill="both", expand=True, padx=12)
+        colonne = [("tipo", "Tipo", 100, "w"), ("nome", "Fondo / comparto", 320, "w"),
+                   ("rend", "Rend. %", 80, "e"), ("netto", "Netto finale €", 140, "e"),
+                   ("diff", "Rispetto all'azienda €", 170, "e")]
+        tree = ttk.Treeview(frm_tab, columns=[c[0] for c in colonne], show="headings", height=12)
+        for chiave, testo, larghezza, anchor in colonne:
+            tree.heading(chiave, text=testo)
+            tree.column(chiave, width=larghezza, anchor=anchor)
+        sb = ttk.Scrollbar(frm_tab, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        tree.pack(side="left", fill="both", expand=True)
+        tree.tag_configure("azienda", foreground=COLORE_TFR_TEO, font=("Arial", 9, "bold"))
+        tree.tag_configure("tuo", foreground=self.COLOR_GREEN, font=("Arial", 9, "bold"))
+
+        frm_graf = tk.Frame(tab_conv, bg=bg)
+        cv = tk.Canvas(frm_graf, bg=bg, highlightthickness=0, height=280)
+        sb_g = ttk.Scrollbar(frm_graf, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb_g.set)
+        sb_g.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        cv.bind("<Button-4>", lambda e: cv.yview_scroll(-3, "units"))
+        cv.bind("<Button-5>", lambda e: cv.yview_scroll(3, "units"))
+        cv.bind("<MouseWheel>", lambda e: cv.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        ultime = []
+
+        def disegna(event=None):
+            cv.delete("all")
+            larg, alt = cv.winfo_width(), cv.winfo_height()
+            if not ultime or larg < 100:
+                return
+            x0, x1 = 370, max(larg - 120, 420)
+            passo = max((alt - 4) / len(ultime), 18)
+            massimo = max(max(r[3] for r in ultime), 1.0)
+            for i, (tipo, nome, rend, netto, tag) in enumerate(ultime):
+                y = 2 + i * passo
+                colore = (COLORE_TFR_TEO if tag == "azienda" else self.COLOR_GREEN if tag == "tuo"
+                          else "#3b82c4" if tipo == "Negoziale" else "#8a63c9")
+                font = ("Arial", 9, "bold" if tag else "normal")
+                xf = x0 + (x1 - x0) * max(netto, 0.0) / massimo
+                cv.create_text(x0 - 8, y + passo / 2, text=f"{nome} ({tipo})", anchor="e", fill=fg, font=font)
+                cv.create_rectangle(x0, y + 2, xf, y + passo - 2, fill=colore, width=0)
+                cv.create_text(xf + 6, y + passo / 2, text=f"€ {_fmt_it(netto)}", anchor="w", fill=fg, font=font)
+            netto_az = next(r[3] for r in ultime if r[4] == "azienda")
+            xa = x0 + (x1 - x0) * max(netto_az, 0.0) / massimo
+            cv.create_line(xa, 0, xa, 2 + passo * len(ultime), fill=COLORE_TFR_TEO, dash=(4, 3))
+            cv.configure(scrollregion=(0, 0, larg, max(alt, 2 + passo * len(ultime))))
+
+        cv.bind("<Configure>", disegna)
+
+        def alterna():
+            if frm_graf.winfo_ismapped():
+                frm_graf.pack_forget()
+                frm_tab.pack(fill="both", expand=True, padx=12, before=lbl_fonte)
+            else:
+                frm_tab.pack_forget()
+                frm_graf.pack(fill="both", expand=True, padx=12, before=lbl_fonte)
+
+        def num(v):
+            return float(v.get().strip().replace(",", "."))
+
+        def calcola(event=None):
+            try:
+                ral, anni, quota = num(v_ral), int(num(v_anni)), num(v_quota)
+                cresc, rend_tfr = num(v_cresc) / 100.0, num(v_tfr) / 100.0
+                tuo, datore = num(v_tuo) / 100.0, num(v_datore) / 100.0
+                irpef = num(v_irpef) / 100.0
+                if ral <= 0 or not 1 <= anni <= 50 or min(tuo, datore, irpef) < 0 or irpef >= 1:
+                    raise ValueError
+            except (ValueError, OverflowError):
+                self.show_toast("Controlla i valori inseriti (anni da 1 a 50).")
+                return
+            db["conviene"] = {k: v.get().strip() for k, v in campi.items()}
+            salva_db(db)
+            montante, totale = _montante_tfr(ral, anni, cresc, rend_tfr)
+            _, costi_base = _contributi(ral, anni, cresc, tuo, 0.0, irpef)
+            netto_az = (montante - totale * _aliquota_tfr_azienda(totale, anni)
+                        + _montante_costi(costi_base, rend_tfr))
+            aliquota = _aliquota_prestazione(anni)
+            righe = [("Azienda", "TFR lasciato in azienda", rend_tfr * 100, netto_az, "azienda")]
+
+            def netto_fondo(tipo, rend, costo_quota):
+                pct_datore = datore if tipo == "Negoziale" else 0.0
+                m = _montante_con_contributi(ral, anni, cresc, rend / 100.0, costo_quota, tuo + pct_datore)
+                t, costi = _contributi(ral, anni, cresc, tuo, pct_datore, irpef)
+                extra = [c - b for c, b in zip(costi, costi_base)]
+                return _netto_prestazione(m, t, aliquota) - _montante_costi(extra, rend_tfr)
+
+            al, fondi = _carica_rendimenti()
+            lbl_fonte.config(text=f"Stima su rendimenti passati (dati al {al}). L'azienda include il tuo contributo "
+                                  "netto rivalutato come il TFR.")
+            for tipo, nome, rend in fondi:
+                if v_filtro.get() not in ("Tutti", tipo):
+                    continue
+                righe.append((tipo, nome, rend, netto_fondo(tipo, rend, quota), ""))
+            anag = db.get("anagrafica", {})
+            if anag.get("nome_fondo"):
+                rend = float(anag.get("rendimento_atteso_pct", 3.0)) - float(anag.get("costo_gestione_pct", 1.0))
+                nome = " - ".join(x for x in (anag.get("nome_fondo"), anag.get("comparto")) if x)
+                righe.append(("Il tuo", nome, rend, netto_fondo(anag.get("tipo", "Negoziale"), rend, quota), "tuo"))
+            righe.sort(key=lambda r: r[3], reverse=True)
+            ultime[:] = righe
+            disegna()
+            tree.delete(*tree.get_children())
+            for tipo, nome, rend, netto, tag in righe:
+                tree.insert("", "end", values=(tipo, nome, _fmt_it(rend), _fmt_it(netto), _fmt_it(netto - netto_az)),
+                            tags=(tag,) if tag else ())
+            migliori = sum(1 for r in righe if r[3] > netto_az)
+            lbl_esito.config(text=f"Più alto: {righe[0][1]} (€ {_fmt_it(righe[0][3])}). "
+                                  f"Opzioni migliori dell'azienda: {migliori} su {len(righe) - 1}.")
+
+        frm_calc = tk.Frame(frm, bg=bg)
+        frm_calc.grid(row=1, column=8, columnspan=2, sticky="w")
+        _btn(frm_calc, "report", "Calcola", calcola, padx=12)
+        _btn(frm_calc, "report", "Grafico / Tabella", alterna, padx=4)
+        cmb.bind("<<ComboboxSelected>>", calcola)
+        for w in frm.winfo_children():
+            if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox):
+                w.bind("<Return>", calcola)
+        lbl_fonte = tk.Label(tab_conv, font=("Arial", 8), bg=bg, fg=fg, anchor="w")
+        lbl_fonte.pack(fill="x", padx=12, pady=6)
+        _btn(tab_conv, "salva", "Modifica rendimenti", lambda: _modifica_rendimenti(calcola), side="top")
+        calcola()
+
+    _build_conviene()
     _build_dashboard()
     _build_anagrafica()
     _build_versamenti()
