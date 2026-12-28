@@ -1,6 +1,5 @@
 import os
 import json
-import sys
 import datetime
 import calendar
 from collections import defaultdict
@@ -449,8 +448,7 @@ def apri_griglia(self):
         barra_503020.delete("all")
         anno = None if anno_var.get() == TUTTI else int(anno_var.get())
         mese = None if mese_var.get() == TUTTI else MESI.index(mese_var.get()) + 1
-        config = getattr(sys.modules.get("__main__"), "app_config_globale", {})
-        entrate, classi, _na = _calcola_503020(self, anno, mese, bool(config.get("includi_futuri_analisi", True)))
+        entrate, classi, _na = _calcola_503020(self, anno, mese, ric_var.get())
         w = max(barra_503020.winfo_width(), 300)
         if entrate <= 0 or not any(classi[n] for n, _q in quote(self)):
             testo = "nessuna entrata nel periodo" if entrate <= 0 else "nessuna categoria con classe"
@@ -475,8 +473,7 @@ def apri_griglia(self):
     def tip_503020(i):
         anno = None if anno_var.get() == TUTTI else int(anno_var.get())
         mese = None if mese_var.get() == TUTTI else MESI.index(mese_var.get()) + 1
-        config = getattr(sys.modules.get("__main__"), "app_config_globale", {})
-        futuri = bool(config.get("includi_futuri_analisi", True))
+        futuri = ric_var.get()
         entrate, classi, senza = _calcola_503020(self, anno, mese, futuri)
         nome, quota = quote(self)[i]
         risparmio = nome == "Risparmio"
