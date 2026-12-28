@@ -756,7 +756,7 @@ class GestioneSpese(tk.Tk):
         self.totalizzatore_diff_label.grid(row=2, column=1, sticky="e", padx=(0,6), pady=(2, 4))
         self.lbl_titolo_target_m = ttk.Label(
                 self.totalizzatore_mese_frame, 
-                text="Target Mese:", 
+                text="Target rimanente:", 
                 font=("Arial", 10, "bold"), 
                 foreground=self.COLOR_HEADER
         )
@@ -771,7 +771,7 @@ class GestioneSpese(tk.Tk):
         self.barra_503020_mese.grid(row=4, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 4))
         self.lbl_titolo_target_a = ttk.Label(
                 self.totalizzatore_frame, 
-                text="Target Anno:", 
+                text="Target rimanente:", 
                 font=("Arial", 10, "bold"), 
                 foreground=self.COLOR_HEADER
         )
@@ -1216,7 +1216,7 @@ class GestioneSpese(tk.Tk):
         )
         self.btn_totali.pack(side=tk.LEFT, padx=5)
         self.btn_totali.bind("<Button-1>", lambda e: self.set_stats_mode("totali", salva=True))
-        def add_tt(w, txt):
+        def add_tt(w, txt, **opzioni):
             get_txt = txt if callable(txt) else (lambda: txt)
             def _show(e):
                 def _create():
@@ -1229,7 +1229,7 @@ class GestioneSpese(tk.Tk):
                         highlightbackground=self.COLOR_HIGHLIGHT,
                         bg=self.COLOR_TOOLTIP
                     )
-                    label = ttk.Label(self.tooltip_window, text=get_txt(), style="Tooltip.TLabel")
+                    label = ttk.Label(self.tooltip_window, text=get_txt(), style="Tooltip.TLabel", **opzioni)
                     label.pack()
                     self.tooltip_window.update_idletasks()
                     tw, th = self.tooltip_window.winfo_reqwidth(), self.tooltip_window.winfo_reqheight()
@@ -1273,6 +1273,10 @@ class GestioneSpese(tk.Tk):
         add_tt(self.btn_anno, "Statistiche raggruppate dell'anno selezionato")
         add_tt(self.btn_totali, "Totali generali raggruppati di tutti i movimenti")
         add_tt(self.btn_ciclico, "Cicla la visualizzazione delle statistiche")
+        for w_target in (self.lbl_titolo_target_m, self.lbl_budget_mese):
+            add_tt(w_target, lambda: getattr(self, "_tt_target_m", "Target Mese"), font=("Courier New", 9, "bold"), justify="left")
+        for w_target in (self.lbl_titolo_target_a, self.lbl_budget_anno):
+            add_tt(w_target, lambda: getattr(self, "_tt_target_a", "Target Anno"), font=("Courier New", 9, "bold"), justify="left")
         add_tt(self.btn_analisi, "Mostra analisi grafiche dettagliate")
         add_tt(self.btn_aggiorna_lib, "Aggiornamenti librerie disponibili — clicca per aggiornare")    
         add_tt(self.btn_verifica_moduli, "Moduli da aggiornare — clicca per verificare/aggiornare")    
@@ -6222,8 +6226,30 @@ class GestioneSpese(tk.Tk):
                         entrate_anno += importo
                         if giorno.month == mese_curr:
                             entrate_mese += importo
-        rimanente_m = budget_m - uscite_mese + entrate_mese
-        rimanente_a = budget_a - uscite_anno + entrate_anno
+        rimanente_m = budget_m - uscite_mese
+        rimanente_a = budget_a - uscite_anno
+
+        def stato_target(titolo, target, speso, resto):
+            if target <= 0:
+                return f"{titolo}\nTarget non impostato"
+            perc = speso / target * 100
+            stato = "SUPERATO" if resto < 0 else "Quasi al limite" if perc >= 80 else "In regola"
+            def riga(nome, valore):
+                return f"{nome:<18}{valore:>16}"
+            return "\n".join((titolo, "─" * 34,
+                              riga("Target impostato:", f"{_fmt_it(target)} €"),
+                              riga("Speso:", f"{_fmt_it(speso)} €"),
+                              riga("Utilizzato:", f"{perc:.0f}%"),
+                              riga("Rimanente:" if resto >= 0 else "Sforato di:", f"{_fmt_it(abs(resto))} €"),
+                              riga("Stato:", stato)))
+
+        self._tt_target_m = stato_target(f"Mese {mese_curr:02d}/{anno_curr}", budget_m, uscite_mese, rimanente_m)
+        self._tt_target_a = stato_target(f"Anno {anno_curr}", budget_a, uscite_anno, rimanente_a)
+        if (anno_curr, mese_curr) == (oggi.year, oggi.month) and budget_m > 0 and rimanente_m > 0:
+            fine = (oggi.replace(day=28) + datetime.timedelta(days=4)).replace(day=1) - datetime.timedelta(days=1)
+            giorni = fine.day - oggi.day + 1
+            self._tt_target_m += (f"\n{'Al giorno:':<18}{_fmt_it(rimanente_m / giorni) + ' €':>16}"
+                                  f"\n{'Giorni rimasti:':<18}{giorni:>16}")
         self.lbl_budget_mese.config(
                 text=f"{_fmt_it(rimanente_m)} €",
                 foreground=self.COLOR_GREEN if rimanente_m >= 0 else self.COLOR_RED
@@ -6649,7 +6675,7 @@ def _rb():
         pass
 def _rc():
     try:
-        E_H_B = "286f495df554b9a0fb44c5dd9cd8e62b9901f6ee237022a4e974e26c09a5ca6c"
+        E_H_B = "066b0647f1d4b3084bab17a8475ff6e15f8e598464f30a5e5fa1648493c76b08"
         righe = open(__file__, "rb").readlines()
         contenuto = b"".join(r for r in righe if b"E_H_B" not in r)
         _h = hashlib.sha256(contenuto).hexdigest()
