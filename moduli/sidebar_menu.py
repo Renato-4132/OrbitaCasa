@@ -171,6 +171,7 @@ SEZIONI = [
             V("Ricerca Globale",                "search",       "cerca_operazioni"),
             V("Gestione Tag #",                 "filtri",       "apri_gestione_tag"),
             V("Confronta Periodi",              "report",       "open_compare_window"),
+            V("Griglia Statistiche",            "report",       "apri_griglia"),
             V("FairShare Partecipanti",         "utenti",       "mostra_dare_avere", alias=("FairShare Dare & Avere", "Dare Avere")),
             V("CommunityPool",                  "utenti",       "apri_community_pool", alias=("Community Pool",)),
         ]),

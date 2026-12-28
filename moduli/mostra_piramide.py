@@ -142,6 +142,7 @@ def mostra_piramide(self):
                     ("Fairshare",     "Dare e avere",        _g("mostra_dare_avere")),
                     ("Ricorrenze",    "Crea/modifica",       _g("mostra_ricorrenza_popup")),
                     ("Fondo Pens.",   "Previdenza e proiezioni",       _g("apri_fondo_pensione")),
+                    ("Griglia Stat.", "Confronti e target · Ctrl+G", _g("apri_griglia")),
                 ],
             },
             {

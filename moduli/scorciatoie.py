@@ -58,6 +58,7 @@ SCORCIATOIE_GRUPPI = [
     ("Analisi e Report", [
         ("<Alt-h>",           "Alt+H",        "mostra_analisi_grafici",   "Analisi Grafici"),
         ("<Control-k>",       "Ctrl+K",       "analisi_categorie",        "Analisi Cat."),
+        ("<Control-g>",       "Ctrl+G",       "apri_griglia",             "Griglia Statistiche"),
         ("<Alt-e>",           "Alt+E",        "popup_scelta_estratto",    "Analisi e Bilanci"),
         ("<Alt-j>",           "Alt+J",        "export_giorno_forzato",    "Export Giorno"),
         ("<Alt-k>",           "Alt+K",        "export_month_detail",      "Export Mese"),

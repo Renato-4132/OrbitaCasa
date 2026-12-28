@@ -186,6 +186,9 @@ def registra_tutti_i_moduli(GestioneSpese):
 
     from moduli.open_compare_window import open_compare_window, crea_grafico_confronto
     _registra(open_compare_window, crea_grafico_confronto)
+    
+    from moduli.griglia import apri_griglia
+    _registra(apri_griglia)
 
     from moduli.rubrica import rubrica_app
     _registra(rubrica_app)
