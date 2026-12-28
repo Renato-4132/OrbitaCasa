@@ -324,6 +324,7 @@ def _trova_voci(self, testo, limite=10):
     return [(v.label, _comando_voce(self, v), v.icona) for _r, v in trovate[:limite]]
 
 def _costruisci_menu(self, chiave):
+    from moduli.scorciatoie import etichetta_per_metodo
     sezione = SEZIONI_PER_CHIAVE[chiave]
     m = MenuPersonalizzato(
         self, bg=self.MENU_BG_DARK, fg=self.MENU_FG_LIGHT,
@@ -337,7 +338,7 @@ def _costruisci_menu(self, chiave):
         primo = False
         m.add_titolo(titolo)
         for v in voci:
-            self._add_m_item(m, v.label, v.icona, _comando_voce(self, v))
+            self._add_m_item(m, v.label, v.icona, _comando_voce(self, v), etichetta_per_metodo(v.metodo))
     return m
 
 def _apri_sezione(self, chiave):
