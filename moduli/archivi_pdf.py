@@ -1122,6 +1122,10 @@ def gestisci_archivi_pdf(self, categoria_iniziale=None, data_iniziale=None, impo
             if campo(sp, "id_ricorrenza", ""):
                 _ric = getattr(self, "ricorrenze", {}).get(campo(sp, "id_ricorrenza", ""), {})
                 righe.append(("Ricorrente", _ric.get("tipo", "") or "Sì"))
+                from moduli.modifica_ricorrenza import data_fine_ricorrenza
+                _fine = data_fine_ricorrenza(_ric)
+                if _fine:
+                    righe.append(("Data fine", _fine))
             tags = [t.lstrip('#') for t in (campo(sp, "hashtag", []) or []) if t]
             if tags:
                 righe.append(("Tag", ", ".join(f"#{t}" for t in tags)))

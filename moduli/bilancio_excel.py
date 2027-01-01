@@ -1,3 +1,6 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
 """Bilancio in Excel: stesse sezioni, stessi dati del Report PDF.
 I calcoli arrivano da _genera_report_pdf_core."""
 import os

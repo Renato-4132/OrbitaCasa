@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Elenco dei comuni italiani (nome + sigla provincia) per la validazione della località."""
 

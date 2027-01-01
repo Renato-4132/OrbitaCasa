@@ -10,6 +10,8 @@ from moduli.modello_spesa import (
     METODI_PAGAMENTO_FILTRO, VOCE_FILTRO_MOVIMENTI, SEPARATORE_FILTRO_MOVIMENTI, campo,
 )
 
+from moduli.modifica_ricorrenza import _genera_date
+
 def mostra_ricorrenza_popup(self):
     import __main__ as _app
     TOLL = _app.TOLL
@@ -38,7 +40,7 @@ def mostra_ricorrenza_popup(self):
     self.ricorrenza_popup.protocol("WM_DELETE_WINDOW", _chiudi_ricorrenza_popup)
     self.ricorrenza_bloccata = False
     self.ricorrenza_popup.bind("<Escape>", lambda event: _chiudi_ricorrenza_popup())
-    window_width = 720
+    window_width = 880
     window_height = 250
     screen_width = self.winfo_screenwidth()
     screen_height = self.winfo_screenheight()
@@ -477,6 +479,35 @@ def mostra_ricorrenza_popup(self):
     self.ric_n_entry.bind("<FocusOut>", lambda event: convalida_ric_n(self.ricorrenza_n.get()))
     self.ric_n_entry.bind("<Return>", lambda event: convalida_ric_n(self.ricorrenza_n.get()))
     self.ric_n_entry.bind("<KP_Enter>", lambda event: convalida_ric_n(self.ricorrenza_n.get()))
+    fine_frame = ttk.Frame(ric_frame)
+    fine_frame.grid(row=row + 1, column=0, columnspan=6, sticky="w", padx=2, pady=2)
+    ttk.Label(fine_frame, text="Data fine:", font=("Arial", 9, "bold")).pack(side="left", padx=(2, 4))
+    lbl_data_fine = ttk.Label(fine_frame, text="—", width=12, font=("Arial", 10, "bold"))
+    lbl_data_fine.pack(side="left")
+
+    def aggiorna_data_fine(*_):
+        if not lbl_data_fine.winfo_exists():
+            return
+        periodo = self.ricorrenza_tipo.get()
+        try:
+            if periodo == "Nessuna":
+                testo = "—"
+            else:
+                n = self.ricorrenza_n.get()
+                if not 1 <= n <= 365:
+                    raise ValueError
+                inizio = datetime.datetime.strptime(self.ricorrenza_data_inizio.get(), "%d-%m-%Y").date()
+                fine = _genera_date(inizio, periodo, n)[-1]
+                if periodo == "Ogni anno" and fine.day != inizio.day:
+                    fine = fine.replace(day=1)
+                testo = fine.strftime("%d-%m-%Y")
+        except (ValueError, OverflowError, tk.TclError):
+            testo = "N/D"
+        lbl_data_fine.config(text=testo)
+
+    for v in (self.ricorrenza_tipo, self.ricorrenza_n, self.ricorrenza_data_inizio):
+        v.trace_add("write", aggiorna_data_fine)
+    aggiorna_data_fine()
     self.lbl_ric_inizio = ttk.Label(ripeti_frame, text="Data Inizio:", style="BlinkAllarme.TLabel")
     self.lbl_ric_inizio.pack(side="left", padx=10, pady=2) 
     ric_data_frame = ttk.Frame(ripeti_frame)
@@ -501,7 +532,7 @@ def mostra_ricorrenza_popup(self):
     self.btn_reset_ric_data.image = self.icone_gui.get("reset")
     self.btn_reset_ric_data.pack(side="left", padx=4)
     self.btn_reset_ric_data.bind("<Button-1>", lambda e: self.reset_ric_data_inizio())
-    row += 1 
+    row += 2
     btn_frame = tk.Frame(self.ricorrenza_popup, bg=self.COLOR_TOPLEVEL)
     btn_frame.pack(pady=10)
     self.btn_add_ricorrenza = ttk.Label(
@@ -544,6 +575,11 @@ def mostra_ricorrenza_popup(self):
     self.btn_chiudi_ricorrenza.image = self.icone_gui.get("chiudi")
     self.btn_chiudi_ricorrenza.pack(side="left", padx=4)
     self.btn_chiudi_ricorrenza.bind("<Button-1>", lambda e: _chiudi_ricorrenza_popup())
+    self.ricorrenza_popup.update_idletasks()
+    larghezza = max(window_width, self.ricorrenza_popup.winfo_reqwidth())
+    altezza = max(window_height, self.ricorrenza_popup.winfo_reqheight())
+    self.ricorrenza_popup.geometry(
+        f'{larghezza}x{altezza}+{int(screen_width/2 - larghezza/2)}+{int(screen_height/2 - altezza/2)}')
 
 def reset_ricorrenza_popup(self):
     if not hasattr(self, 'importo_ricorrenza'):

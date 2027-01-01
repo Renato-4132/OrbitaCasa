@@ -6,13 +6,13 @@ import tkinter as tk
 from tkinter import ttk
 
 from moduli.modello_spesa import campo
+from moduli.modifica_ricorrenza import modifica_ricorrenza, data_fine_ricorrenza
 
 def _fmt_it(v, spec=",.2f"):
     s = format(v, spec)
     return s.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
-# Visualizzazione e Gestione di Tutte le Ricorrenze Programmate (Dashboard)
 def mostra_lista_ricorrenze(self):
     import datetime
     if hasattr(self, 'lista_window_ref') and self.lista_window_ref.winfo_exists():
@@ -134,8 +134,8 @@ def mostra_lista_ricorrenze(self):
     main_y = self.winfo_rooty()
     main_width = self.winfo_width()
     main_height = self.winfo_height()
-    lista_window_width = 1300
-    lista_window_height = 600
+    lista_window_width = 1366
+    lista_window_height = 633
     center_x = main_x + (main_width // 2) - (lista_window_width // 2)
     center_y = main_y + (main_height // 2) - (lista_window_height // 2)
     lista_window.geometry(f"{lista_window_width}x{lista_window_height}+{center_x}+{center_y}")
@@ -146,11 +146,12 @@ def mostra_lista_ricorrenze(self):
     lista_window.protocol("WM_DELETE_WINDOW", lambda: lista_window.after(50, destroy_window_and_cleanup))
     main_frame = ttk.Frame(lista_window, padding=10)
     main_frame.pack(fill="both", expand=True)
-    columns = ("Categoria", "Conto", "Metodo", "Tag", "Tipo", "Importo", "Durata", "Saldate", "Data Inizio", "Data Fine", "Importo Totale", "Contabilizzato", "Residuo", "ID")
+    columns = ("Categoria", "Conto", "Metodo", "Tag", "Tipo", "Importo", "Frequenza", "Durata", "Saldate", "Data Inizio", "Data Fine", "Importo Totale", "Contabilizzato", "Residuo", "ID")
     tree = ttk.Treeview(main_frame, columns=columns, show="headings", height=12)
-    tree.tag_configure("uscita", foreground="red")
-    tree.tag_configure("entrata", foreground="green")
-    larghezze = {"Categoria": 130, "Conto": 100, "Metodo": 100, "Tag": 100, "Tipo": 60, "Importo": 75, "Durata": 55, "Saldate": 55, "Data Inizio": 85, "Data Fine": 85, "Importo Totale": 100, "Contabilizzato": 100, "Residuo": 85, "ID": 90}
+    tree.tag_configure("attiva", foreground="red")
+    tree.tag_configure("in_scadenza", foreground="#e6b800")
+    tree.tag_configure("scaduta", foreground="green")
+    larghezze = {"Categoria": 130, "Conto": 100, "Metodo": 100, "Tag": 100, "Tipo": 60, "Importo": 75, "Frequenza": 75, "Durata": 55, "Saldate": 55, "Data Inizio": 85, "Data Fine": 85, "Importo Totale": 100, "Contabilizzato": 100, "Residuo": 85, "ID": 90}
     for col in columns:
         tree.heading(col, text=col, command=lambda _col=col: self.treeview_sort_column(tree, _col, False))
         tree.column(col, width=larghezze[col], anchor="center")
@@ -164,11 +165,16 @@ def mostra_lista_ricorrenze(self):
             for voce in voci:
                 rid = campo(voce, "id_ricorrenza", None)
                 if rid and rid in self.ricorrenze:
-                    entry = conteggio_reale.setdefault(rid, {"volte": 0, "importo": 0.0, "conto": ""})
-                    entry["volte"] += 1
+                    entry = conteggio_reale.setdefault(rid, {"volte": 0, "importo": 0.0, "conto": "", "future": 0, "importo_futuro": 0.0})
                     if not entry["conto"]:
                         entry["conto"] = self._conto_effettivo(voce)
-                    entry["importo"] += float(campo(voce, "importo", 0.0))
+                    data_voce = parse_data(data_key)
+                    if data_voce and data_voce > datetime.date.today():
+                        entry["future"] += 1
+                        entry["importo_futuro"] += float(campo(voce, "importo", 0.0))
+                    else:
+                        entry["volte"] += 1
+                        entry["importo"] += float(campo(voce, "importo", 0.0))
         for i, (id_ricorrenza, dati) in enumerate(self.ricorrenze.items()):
             cat = dati.get("cat", "Sconosciuta")
             conto = dati.get("conto") or conteggio_reale.get(id_ricorrenza, {}).get("conto", "") or ""
@@ -180,14 +186,22 @@ def mostra_lista_ricorrenze(self):
             ric_periodo = dati.get("tipo", "N/D")
             data_inizio_str = dati.get("data_inizio", "N/D")
             data_inizio_obj = parse_data(data_inizio_str)
-            data_fine = calcola_data_fine(data_inizio_obj, n_volte, ric_periodo)
-            importo_totale = imp * n_volte if isinstance(n_volte, int) else 0.0
-            reale = conteggio_reale.get(id_ricorrenza, {"volte": 0, "importo": 0.0})
+            date_salvate = dati.get("date_list") or []
+            data_fine = date_salvate[-1] if date_salvate else calcola_data_fine(data_inizio_obj, n_volte, ric_periodo)
+            reale = conteggio_reale.get(id_ricorrenza, {"volte": 0, "importo": 0.0, "future": 0, "importo_futuro": 0.0})
             volte_passate = min(reale["volte"], n_volte) if isinstance(n_volte, int) and n_volte > 0 else reale["volte"]
             importo_gia_pagato = reale["importo"]
-            importo_rimasto = importo_totale - importo_gia_pagato
-            tag = "uscita" if tipo_voce == "Uscita" else "entrata"
-            values = (cat, conto, metodo, tag_str, tipo_voce, f"{_fmt_it(imp)} €", n_volte, volte_passate, data_inizio_str, data_fine, f"{_fmt_it(importo_totale)} €", f"{_fmt_it(importo_gia_pagato)} €", f"{_fmt_it(importo_rimasto)} €", id_ricorrenza)
+            importo_rimasto = reale["importo_futuro"] + (imp * max(n_volte - reale["volte"] - reale["future"], 0) if isinstance(n_volte, int) else 0.0)
+            importo_totale = importo_gia_pagato + importo_rimasto
+            fine_obj = parse_data(data_fine)
+            giorni = (fine_obj - datetime.date.today()).days if fine_obj else None
+            if giorni is not None and giorni < 0:
+                tag = "scaduta"
+            elif giorni is not None and giorni <= 30:
+                tag = "in_scadenza"
+            else:
+                tag = "attiva"
+            values = (cat, conto, metodo, tag_str, tipo_voce, f"{_fmt_it(imp)} €", {"ogni giorno": "Giornaliera", "ogni mese": "Mensile", "ogni anno": "Annuale"}.get(ric_periodo.lower().strip(), ric_periodo), n_volte, volte_passate, data_inizio_str, data_fine, f"{_fmt_it(importo_totale)} €", f"{_fmt_it(importo_gia_pagato)} €", f"{_fmt_it(importo_rimasto)} €", id_ricorrenza)
             tree.insert("", "end", iid=id_ricorrenza, values=values, tags=(tag,))
             tree._metodo_lookup[id_ricorrenza] = {
                 "metodo": metodo,
@@ -207,8 +221,9 @@ def mostra_lista_ricorrenze(self):
                     ("Residuo", f"€ {_fmt_it(importo_rimasto)}"),
                 ],
             }
-            if ric_periodo.lower() == "ogni mese":
-                bilancio_mensile += imp if tipo_voce == "Entrata" else -imp
+            if tag != "scaduta":
+                fattore = {"ogni giorno": 365 / 12, "ogni mese": 1, "ogni anno": 1 / 12}.get(ric_periodo.lower().strip(), 0)
+                bilancio_mensile += (imp if tipo_voce == "Entrata" else -imp) * fattore
         return bilancio_mensile
     bilancio_mensile = popola()
     tree.bind("<Double-1>", self.on_ricorrenza_double_click)
@@ -218,7 +233,7 @@ def mostra_lista_ricorrenze(self):
     img_mouse = self.icone_gui.get("mouse")
     self.lbl_hint_ricorrenze = ttk.Label(
             summary_frame,
-            text="Doppio clic su una riga per vedere il dettaglio dei pagamenti previsti",
+            text="Doppio clic: dettaglio dei pagamenti previsti  •  Click dx: modifica la ricorrenza",
             image=img_mouse,
             compound="right",
             foreground="gray",
@@ -228,9 +243,11 @@ def mostra_lista_ricorrenze(self):
             self.lbl_hint_ricorrenze.image = img_mouse
     self.lbl_hint_ricorrenze.pack(side="right", padx=5)
     bilancio_colore = "green" if bilancio_mensile >= 0 else "red"
-    ttk.Label(summary_frame, text="Impatto Mensile Stimato (su base 'Mese'):", font=("Arial", 10)).pack(side="left")
+    ttk.Label(summary_frame, text="Impatto Mensile Stimato:", font=("Arial", 10)).pack(side="left")
     lbl_bilancio = ttk.Label(summary_frame, text=f"{_fmt_it(bilancio_mensile)} €", font=("Arial", 11, "bold"), foreground=bilancio_colore)
     lbl_bilancio.pack(side="left", padx=5)
+    for testo_leg, colore_leg in (("● In essere", "red"), ("● In scadenza (30 gg)", "#e6b800"), ("● Scadute", "green")):
+        ttk.Label(summary_frame, text=testo_leg, font=("Arial", 9, "bold"), foreground=colore_leg).pack(side="left", padx=(20, 0))
     button_frame = ttk.Frame(main_frame, padding=(0, 10))
     button_frame.pack(fill="x", expand=False)
     self.btn_cancella_ric = ttk.Label(
@@ -269,13 +286,67 @@ def mostra_lista_ricorrenze(self):
             lbl_bilancio.config(text=f"{_fmt_it(bil)} €", foreground="green" if bil >= 0 else "red")
         except tk.TclError:
             pass
+    def _modifica_selezionata():
+        sel = tree.selection()
+        if len(sel) != 1:
+            self.show_toast("Seleziona una sola ricorrenza da modificare.")
+            return
+        modifica_ricorrenza(self, sel[0], lista_window, _refresh_da_modifica_esterna)
+    img_modifica = self.icone_gui.get("modifica")
+    btn_modifica = ttk.Label(button_frame, image=img_modifica, text=" Modifica", compound="left",
+                             cursor="hand2", background=self.COLOR_WIDGET_BG, font=("Arial", 9, "bold"))
+    btn_modifica.image = img_modifica
+    btn_modifica.pack(side="left", padx=15)
+    btn_modifica.bind("<Button-1>", lambda e: _modifica_selezionata())
+    def _esporta_ricorrenze():
+        righe_ids = tree.get_children()
+        if not righe_ids:
+            self.show_toast("Nulla da esportare.")
+            return
+        stati = {"attiva": "In essere", "in_scadenza": "In scadenza", "scaduta": "Scaduta"}
+        intestazioni = ["Stato", *columns]
+        righe = [[stati.get(tree.item(i, "tags")[0], ""), *[str(tree.set(i, c)) for c in columns]] for i in righe_ids]
+        larghezze_txt = [11, 18, 12, 12, 12, 7, 11, 11, 6, 7, 11, 10, 14, 14, 11]
+        def riga_txt(valori):
+            return " ".join(str(v)[:n].ljust(n) for v, n in zip(valori, larghezze_txt))
+        separatore = "-" * (sum(larghezze_txt) + len(larghezze_txt) - 1)
+        oggi = datetime.date.today().strftime("%d-%m-%Y")
+        testo = "\n".join([
+            f"LISTA RICORRENZE PROGRAMMATE - {oggi}",
+            f"Ricorrenze esportate: {len(righe)}",
+            "",
+            riga_txt(intestazioni[:-1]),
+            separatore,
+            *[riga_txt(r[:-1]) for r in righe],
+            separatore,
+            f"Impatto mensile stimato (tutte le ricorrenze): {lbl_bilancio.cget('text')}",
+        ])
+        vecchia = getattr(self, "_export_preview_win", None)
+        if vecchia is not None and vecchia.winfo_exists():
+            vecchia.destroy()
+            self._export_preview_win = None
+        self.show_export_preview(testo, f"Ricorrenze_{oggi}.txt", (intestazioni, righe))
+    img_esporta = self.icone_gui.get("salva")
+    btn_esporta = ttk.Label(button_frame, image=img_esporta, text=" Esporta", compound="left",
+                            cursor="hand2", background=self.COLOR_WIDGET_BG, font=("Arial", 9, "bold"))
+    btn_esporta.image = img_esporta
+    btn_esporta.pack(side="left", padx=5)
+    btn_esporta.bind("<Button-1>", lambda e: _esporta_ricorrenze())
+    def _modifica_da_click_dx(event):
+        riga = tree.identify_row(event.y)
+        if not riga:
+            return
+        tree.selection_set(riga)
+        tree.focus(riga)
+        _modifica_selezionata()
+    tasto_dx = "<Button-2>" if lista_window.tk.call("tk", "windowingsystem") == "aqua" else "<Button-3>"
+    tree.bind(tasto_dx, _modifica_da_click_dx)
     if hasattr(self, "registra_refresh_finestra"):
         self.registra_refresh_finestra(lista_window, _refresh_da_modifica_esterna)
     lista_window.update_idletasks()
     lista_window.deiconify()
     lista_window.lift()
 
-# Visualizzazione Dettagliata (Popup) delle Scadenze di una Ricorrenza
 def on_ricorrenza_double_click(self, event):
     tree = event.widget
     parent_window = tree.winfo_toplevel()
@@ -396,6 +467,8 @@ def on_ricorrenza_double_click(self, event):
             f"Durata: {n_volte} volte"
             + (f" - Metodo: {metodo_ricorrenza}" if metodo_ricorrenza else "")
             + (f" - Tag: {tag_ricorrenza_str}" if tag_ricorrenza_str else "")
+            + f"\nData inizio: {ricorrenza_dati.get('data_inizio', 'N/D')}"
+            + f" - Data fine: {data_fine_ricorrenza(ricorrenza_dati) or 'N/D'}"
     )
     ttk.Label(info_frame, text=info_text, font=("Arial", 10, "bold")).pack(side="left")
     self.btn_chiudi_mov = ttk.Label(
