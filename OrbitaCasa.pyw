@@ -2841,6 +2841,11 @@ class GestioneSpese(tk.Tk):
                 _ric = self.ricorrenze.get(_id_ric, {})
                 _freq = _ric.get("tipo", "")
                 righe.append(("Ricorrente", _freq if _freq else "Sì"))
+                if not any(r[0] == "Fine" for r in (_info.get("_righe_extra") or [])):
+                    from moduli.modifica_ricorrenza import data_fine_ricorrenza
+                    _fine = data_fine_ricorrenza(_ric)
+                    if _fine:
+                        righe.append(("Data fine", _fine))
             _hashtag = _info.get("hashtag", [])
             if isinstance(_hashtag, str):
                 _hashtag = [_hashtag] if _hashtag else []
@@ -4648,6 +4653,7 @@ class GestioneSpese(tk.Tk):
             _quote_pian = {}
             _escluse_tot = 0.0
             _n_mov_agg = {}
+            _ric_agg = {}
             _flag_pian = (self.considera_pianificate_var.get() if mode == "mese"
                           else self.considera_pianificate_anno_var.get() if mode == "anno"
                           else False)
@@ -4691,6 +4697,9 @@ class GestioneSpese(tk.Tk):
                         totali[cat] = {"Entrata": 0.0, "Uscita": 0.0}
                     totali[cat][tipo] += imp
                     _n_mov_agg[(cat, tipo)] = _n_mov_agg.get((cat, tipo), 0) + 1
+                    _id_r = campo(entry, "id_ricorrenza", "")
+                    if _id_r:
+                        _ric_agg.setdefault((cat, tipo), set()).add(_id_r)
                     if _e_in_piano:
                         _escluse_tot += imp
             if not totali and not _quote_pian:
@@ -4718,6 +4727,20 @@ class GestioneSpese(tk.Tk):
                         )
                         _extra_agg = [("Tipo", tipo), ("Movimenti", str(_n_mov_agg.get((cat, tipo), 0))),
                                       ("Totale", f"€ {_fmt_it(totali[cat][tipo])}")]
+                        _ids_cat = _ric_agg.get((cat, tipo), set())
+                        if _ids_cat:
+                            from moduli.modifica_ricorrenza import data_fine_ricorrenza
+                            _rics = [self.ricorrenze[r] for r in _ids_cat if r in self.ricorrenze]
+                            _rics.sort(key=lambda r: str(r.get("data_inizio", "")).split("-")[::-1])
+                            for _r in _rics:
+                                _ini = _r.get("data_inizio", "") or "—"
+                                _fin = data_fine_ricorrenza(_r) or "—"
+                                if len(_rics) == 1:
+                                    _extra_agg.append(("Data inizio", _ini))
+                                    _extra_agg.append(("Data fine", _fin))
+                                else:
+                                    _nome_r = _r.get("descrizione", "") or _r.get("tipo", "") or "Ricorrenza"
+                                    _extra_agg.append(("Ricorrenza", f"{_nome_r}\n{_ini} → {_fin}"))
                         if tipo == "Uscita" and tag != "sforato":
                             _bud_agg = (getattr(self, "budget_annuale_categorie", {}) if mode == "anno"
                                         else getattr(self, "budget_categorie", {})).get(cat, 0)
@@ -6675,7 +6698,7 @@ def _rb():
         pass
 def _rc():
     try:
-        E_H_B = "066b0647f1d4b3084bab17a8475ff6e15f8e598464f30a5e5fa1648493c76b08"
+        E_H_B = "875a8c1dae7ac580736c009755f2ce025af2ae7eed075f3f0b8d8b9a7c6aa2f7"
         righe = open(__file__, "rb").readlines()
         contenuto = b"".join(r for r in righe if b"E_H_B" not in r)
         _h = hashlib.sha256(contenuto).hexdigest()
