@@ -575,7 +575,6 @@ def show_export_preview(self, content, default_filename=None, csv_data=None):
             v = str(v)
             return "'" + v if v and v[0] in "=+-@\t\r" else v
         try:
-            # utf-8-sig e ';' : Excel italiano apre il file senza conversioni
             with open(file, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.writer(f, delimiter=";")
                 w.writerow(intest)
@@ -654,7 +653,7 @@ def show_export_preview(self, content, default_filename=None, csv_data=None):
     for testo, ico, cmd, side in [
         ("  Salva TXT ", "salva", save_file, tk.LEFT),
         ("  Salva PDF ", "salva", save_as_pdf, tk.LEFT),
-        *([("  Salva CSV ", "salva", save_as_csv, tk.LEFT)] if csv_data else []),
+        *([("  Salva Excel", "salva", save_as_csv, tk.LEFT)] if csv_data else []),
         ("  Stampa ", "stampa", lambda: self._stampa_lista_diretta(content, self.show_custom_warning), tk.LEFT),
         ("  Chiudi ", "chiudi", preview.destroy, tk.RIGHT),
     ]:
