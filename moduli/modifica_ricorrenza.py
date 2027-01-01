@@ -58,6 +58,9 @@ def applica_modifica(self, ric_id, nuovi, solo_future, oggi=None):
     oggi = oggi or datetime.date.today()
     ric = self.ricorrenze[ric_id]
     vecchie = [datetime.datetime.strptime(s, FMT).date() for s in ric.get("date_list", [])]
+    if not vecchie:
+        inizio_old = datetime.datetime.strptime(ric["data_inizio"], FMT).date()
+        vecchie = _genera_date(inizio_old, ric["tipo"], int(ric["n"]))
 
     chiavi = {"cat": "categoria", "desc": "descrizione", "imp": "importo", "tipo_voce": "tipo",
               "conto": "conto", "metodo_pagamento": "metodo_pagamento", "hashtag": "hashtag"}

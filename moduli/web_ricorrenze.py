@@ -44,7 +44,7 @@ def _date_ricorrenza(periodo, data_inizio, n):
             try:
                 d = datetime.date(year, data_inizio.month, data_inizio.day)
             except Exception:
-                d = datetime.date(year, data_inizio.month, 1)
+                d = datetime.date(year, data_inizio.month, 28)
         else:
             break
         date_list.append(d)

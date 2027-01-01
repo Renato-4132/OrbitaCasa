@@ -498,8 +498,6 @@ def mostra_ricorrenza_popup(self):
                     raise ValueError
                 inizio = datetime.datetime.strptime(self.ricorrenza_data_inizio.get(), "%d-%m-%Y").date()
                 fine = _genera_date(inizio, periodo, n)[-1]
-                if periodo == "Ogni anno" and fine.day != inizio.day:
-                    fine = fine.replace(day=1)
                 testo = fine.strftime("%d-%m-%Y")
         except (ValueError, OverflowError, tk.TclError):
             testo = "N/D"
