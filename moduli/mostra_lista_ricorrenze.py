@@ -72,7 +72,7 @@ def mostra_lista_ricorrenze(self):
             if campo(v, "id_ricorrenza", None) == ric_id
         )
         avviso_voci = (
-            f"\n\nVerranno eliminate anche {n_voci_passate} spesa/e già registrata/e in passato."
+            f"\n\nVerranno eliminate anche {n_voci_passate} spesa/e collegata/e, comprese quelle future."
             if n_voci_passate else ""
         )
         response = self.show_custom_askyesno(
@@ -119,7 +119,7 @@ def mostra_lista_ricorrenze(self):
             self.show_custom_info(
                 "Cancellazione Eseguita",
                 f"Sono state rimosse con successo {deleted_count} ricorrenza/e "
-                f"({voci_cancellate} spesa/e passata/e) dal registro."
+                f"({voci_cancellate} spesa/e) dal registro."
             )
         self.refresh_gui() 
         self.ricorrenza_cat_sel.set(self.categorie[0]) 

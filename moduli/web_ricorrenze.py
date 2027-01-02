@@ -4,10 +4,14 @@
 import json
 import uuid
 import datetime
+import base64
+import io
 import threading
 
 from moduli.modello_spesa import SpesaEntry, campo, METODI_PAGAMENTO, metodo_pagamento_pulito
 from moduli.web_utils import _fmt_it
+from moduli.report_testuali import crea_excel_tabella
+from moduli.modifica_ricorrenza import applica_modifica, applica_prolunga
 
 _LOCK = threading.RLock()
 PERIODI = ("Ogni giorno", "Ogni mese", "Ogni anno")
@@ -87,13 +91,17 @@ def ricorrenze_web_elenco(self):
     oggi = datetime.date.today()
     with _LOCK:
         reale = {}
-        for voci in self.spese.values():
+        for data_voce, voci in self.spese.items():
             for voce in voci:
                 rid = campo(voce, "id_ricorrenza", None)
                 if rid and rid in self.ricorrenze:
-                    e = reale.setdefault(rid, {"volte": 0, "importo": 0.0, "conto": ""})
-                    e["volte"] += 1
-                    e["importo"] += float(campo(voce, "importo", 0.0))
+                    e = reale.setdefault(rid, {"volte": 0, "importo": 0.0, "conto": "", "future": 0, "importo_futuro": 0.0})
+                    if data_voce > oggi:
+                        e["future"] += 1
+                        e["importo_futuro"] += float(campo(voce, "importo", 0.0))
+                    else:
+                        e["volte"] += 1
+                        e["importo"] += float(campo(voce, "importo", 0.0))
                     if not e["conto"]:
                         try:
                             e["conto"] = self._conto_effettivo(voce) or ""
@@ -106,10 +114,19 @@ def ricorrenze_web_elenco(self):
             imp = float(dati.get("imp", 0.0) or 0.0)
             n = dati.get("n", 0) if isinstance(dati.get("n", 0), int) else 0
             periodo = dati.get("tipo", "")
-            r = reale.get(rid, {"volte": 0, "importo": 0.0, "conto": ""})
-            tot = imp * n
+            r = reale.get(rid, {"volte": 0, "importo": 0.0, "conto": "", "future": 0, "importo_futuro": 0.0})
+            residuo = r["importo_futuro"] + imp * max(n - r["volte"] - r["future"], 0)
+            tot = r["importo"] + residuo
             saldate = min(r["volte"], n) if n > 0 else r["volte"]
             df = _data_fine(dati)
+            giorni = (df - oggi).days if df else None
+            if giorni is not None and giorni < 0:
+                stato = "scaduta"
+            elif giorni is not None and giorni <= 30:
+                stato = "in_scadenza"
+            else:
+                stato = "attiva"
+            testo = dati.get("desc", "").replace("RIC·", "").replace(f"ID:{rid[:8]}", "").strip()
             prossima = ""
             for s in dati.get("date_list", []) or []:
                 d = _parse_data(s)
@@ -121,6 +138,8 @@ def ricorrenze_web_elenco(self):
                 "id": rid,
                 "cat": dati.get("cat", "Sconosciuta"),
                 "desc": dati.get("desc", ""),
+                "testo": testo,
+                "stato": stato,
                 "conto": dati.get("conto") or r["conto"] or "",
                 "metodo": dati.get("metodo_pagamento") or "",
                 "tag": " ".join(hashtag),
@@ -135,11 +154,12 @@ def ricorrenze_web_elenco(self):
                 "prossima": prossima,
                 "totale_str": _fmt_it(tot),
                 "contab_str": _fmt_it(r["importo"]),
-                "residuo_str": _fmt_it(tot - r["importo"]),
-                "voci_registrate": r["volte"],
+                "residuo_str": _fmt_it(residuo),
+                "voci_registrate": r["volte"] + r["future"],
             })
-            if periodo.lower() == "ogni mese":
-                impatto += imp if tipo_voce == "Entrata" else -imp
+            if stato != "scaduta":
+                fattore = {"ogni giorno": 365 / 12, "ogni mese": 1, "ogni anno": 1 / 12}.get(periodo.lower().strip(), 0)
+                impatto += (imp if tipo_voce == "Entrata" else -imp) * fattore
         righe.sort(key=lambda x: (
             0 if x["prossima"] else 1,
             _parse_data(x["prossima"]) or datetime.date.max,
@@ -188,12 +208,12 @@ def ricorrenze_web_dettaglio(self, ric_id):
                     conto = self._conto_effettivo(trovata) or ""
                 except Exception:
                     conto = campo(trovata, "conto", "") or ""
-            if trovata is not None:
-                stato = "registrata"
-            elif d <= oggi:
-                stato = "non_registrata"
-            else:
+            if d > oggi:
                 stato = "prevista"
+            elif trovata is not None:
+                stato = "registrata"
+            else:
+                stato = "non_registrata"
             righe.append({
                 "data": s,
                 "stato": stato,
@@ -203,7 +223,121 @@ def ricorrenze_web_dettaglio(self, ric_id):
         return {"ok": True, "tipo_voce": tipo_voce, "date": righe}, 200
 
 
+def _salva_e_aggiorna(self):
+    if hasattr(self, "_cache_tutti_tag"):
+        del self._cache_tutti_tag
+    if hasattr(self, "db"):
+        self.db["spese"] = self.spese
+        self.db["ricorrenze"] = self.ricorrenze
+    self.save_db()
+    _aggiorna_gui(self)
+
+
+def _leggi_importo(v):
+    imp = float(str(v).strip().replace(",", "."))
+    if not imp > 0:
+        raise ValueError
+    return imp
+
+
+def _prolunga(self, d):
+    ric_id = str(d.get("id", ""))
+    with _LOCK:
+        ric = self.ricorrenze.get(ric_id)
+        if ric is None:
+            return {"ok": False, "errore": "Ricorrenza non trovata."}, 404
+        try:
+            quante = int(d.get("quante"))
+            imp = _leggi_importo(d.get("imp", ""))
+            if not 1 <= quante <= N_MAX - int(ric.get("n", 0)):
+                raise ValueError
+        except (ValueError, TypeError):
+            return {"ok": False, "errore": f"Controlla importo e numero di scadenze (massimo {N_MAX} in totale)."}, 400
+        try:
+            applica_prolunga(self, ric_id, quante, imp)
+            _salva_e_aggiorna(self)
+        except Exception as e:
+            return {"ok": False, "errore": f"Errore durante il salvataggio: {e}"}, 500
+    return {"ok": True}, 200
+
+
+def _modifica(self, d):
+    ric_id = str(d.get("id", ""))
+    with _LOCK:
+        ric = self.ricorrenze.get(ric_id)
+        if ric is None:
+            return {"ok": False, "errore": "Ricorrenza non trovata."}, 404
+        try:
+            imp = _leggi_importo(d.get("imp", ""))
+            n = int(d.get("n"))
+            inizio = datetime.date.fromisoformat(str(d.get("data_inizio", "")))
+            periodo = str(d.get("periodo", ""))
+            tipo = str(d.get("tipo_voce", ""))
+            if not 1 <= n <= N_MAX or periodo not in PERIODI or tipo not in ("Entrata", "Uscita"):
+                raise ValueError
+        except (ValueError, TypeError):
+            return {"ok": False, "errore": "Controlla importo, ripetizioni e data."}, 400
+        cat = str(d.get("cat", "")).strip()
+        if cat not in self.categorie and cat != ric.get("cat"):
+            return {"ok": False, "errore": "Categoria non valida."}, 400
+        conto = str(d.get("conto", "") or "")
+        if conto and conto != ric.get("conto") and conto not in _conti_portafoglio()[0]:
+            return {"ok": False, "errore": "Conto non valido."}, 400
+        metodo = str(d.get("metodo", "") or "")
+        if metodo and metodo != ric.get("metodo_pagamento") and metodo not in METODI_PAGAMENTO:
+            return {"ok": False, "errore": "Metodo di pagamento non valido."}, 400
+        desc = ric.get("desc", "")
+        suffisso = f"ID:{ric_id[:8]}"
+        testo = str(d.get("desc", "") or "").strip()
+        if testo != desc.replace("RIC·", "").replace(suffisso, "").strip():
+            desc = " ".join(p for p in ("RIC·", testo, suffisso) if p)
+        tag = str(d.get("tag", "") or "").strip()
+        nuovi = {
+            "cat": cat, "desc": desc, "imp": imp, "tipo_voce": tipo, "conto": conto,
+            "metodo_pagamento": metodo,
+            "hashtag": self._normalizza_tags(tag) if tag else [],
+            "tipo": periodo, "n": n, "data_inizio": inizio.strftime("%d-%m-%Y"),
+        }
+        try:
+            applica_modifica(self, ric_id, nuovi, not d.get("anche_passate"))
+            _salva_e_aggiorna(self)
+        except Exception as e:
+            return {"ok": False, "errore": f"Errore durante il salvataggio: {e}"}, 500
+    return {"ok": True}, 200
+
+
+def _excel(self):
+    colonne = [("Categoria", "cat"), ("Conto", "conto"), ("Metodo", "metodo"), ("Tag", "tag"),
+               ("Tipo", "tipo_voce"), ("Importo", "imp_str"), ("Frequenza", "periodo"), ("Durata", "n"),
+               ("Saldate", "saldate"), ("Data Inizio", "inizio"), ("Data Fine", "fine"),
+               ("Importo Totale", "totale_str"), ("Contabilizzato", "contab_str"), ("Residuo", "residuo_str")]
+    stati = {"attiva": "In essere", "in_scadenza": "In scadenza", "scaduta": "Scaduta"}
+    dati = ricorrenze_web_elenco(self)
+    righe = []
+    for x in dati["ricorrenze"]:
+        riga = [stati[x["stato"]]]
+        for _, k in colonne:
+            v = x[k]
+            if k in ("inizio", "fine") and len(str(v)) == 10 and str(v)[4] == "-":
+                v = "-".join(reversed(str(v).split("-")))
+            riga.append(v)
+        righe.append(riga)
+    try:
+        buf = io.BytesIO()
+        crea_excel_tabella(buf, ["Stato", *[c for c, _ in colonne]], righe)
+    except Exception as e:
+        return {"ok": False, "errore": f"Impossibile creare il file Excel: {e}"}, 500
+    nome = f"Ricorrenze_{datetime.date.today():%d-%m-%Y}.xlsx"
+    return {"ok": True, "nome": nome, "dati": base64.b64encode(buf.getvalue()).decode("ascii")}, 200
+
+
 def ricorrenze_web_crea(self, d):
+    if d.get("azione") == "excel":
+        return _excel(self)
+    if d.get("azione") == "modifica":
+        return _modifica(self, d)
+    if d.get("azione") == "prolunga":
+        return _prolunga(self, d)
     periodo = str(d.get("periodo", ""))
     if periodo not in PERIODI:
         return {"ok": False, "errore": "Seleziona un tipo di ricorrenza valido."}, 400
@@ -359,8 +493,15 @@ _PAGINA = r"""<!DOCTYPE html>
     .riepilogo b { font-size:1.15em; }
     .pos { color:var(--green); } .neg { color:var(--red); }
     .ric { background:var(--surface); border:1px solid var(--border); border-left:4px solid var(--red); border-radius:14px; padding:11px 12px; margin-bottom:8px; cursor:pointer; }
-    .ric.entrata { border-left-color:var(--green); }
-    .ric.conclusa { opacity:0.55; }
+    .ric.in_scadenza { border-left-color:#e6b800; }
+    .ric.scaduta { border-left-color:var(--green); }
+    .ric.attiva .cat { color:var(--red); }
+    .ric.in_scadenza .cat { color:#e6b800; }
+    .ric.scaduta .cat { color:var(--green); }
+    .legenda { display:flex; flex-wrap:wrap; gap:12px; font-size:0.75em; font-weight:700; margin-bottom:10px; align-items:center; }
+    .legenda button { margin-left:auto; background:var(--surface3); border:1px solid var(--border); color:var(--text); border-radius:10px; padding:8px 12px; font-family:inherit; font-weight:700; cursor:pointer; }
+    .chk { display:flex; gap:8px; align-items:center; font-size:0.88em; }
+    .chk input { width:auto; }
     .ric .riga1 { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
     .ric .cat { font-weight:700; font-size:0.95em; }
     .ric .imp { font-weight:800; white-space:nowrap; }
@@ -393,7 +534,8 @@ _PAGINA = r"""<!DOCTYPE html>
     .collapsible-open .arrow { transform:rotate(90deg); }
     .collapsible-content { display:none; }
     .collapsible-open .collapsible-content { display:block; }
-    .dt { display:flex; justify-content:space-between; gap:8px; padding:8px 4px; border-bottom:1px solid var(--border); font-size:0.88em; }
+    .dt { display:grid; grid-template-columns:1fr 1.3fr 0.8fr; gap:8px; padding:8px 4px; border-bottom:1px solid var(--border); font-size:0.88em; }
+    .dt span:last-child { text-align:right; }
     .dt:last-child { border-bottom:none; }
     .st-registrata { color:var(--green); } .st-non_registrata { color:var(--orange); } .st-prevista { color:var(--text-mid); }
     .modal-overlay { display:none; position:fixed; inset:0;
@@ -467,8 +609,7 @@ _PAGINA = r"""<!DOCTYPE html>
         if (!r.ricorrenze.length) { el.innerHTML = '<div class="vuoto">Nessuna ricorrenza. Tocca + per crearne una.</div>'; return; }
         r.ricorrenze.forEach(function(x) {
             var d = document.createElement('div');
-            var conclusa = x.n > 0 && x.saldate >= x.n && !x.prossima;
-            d.className = 'ric' + (x.tipo_voce === 'Entrata' ? ' entrata' : '') + (conclusa ? ' conclusa' : '');
+            d.className = 'ric ' + x.stato;
             var segno = x.tipo_voce === 'Entrata' ? '+' : '-';
             var pct = x.n > 0 ? Math.min(100, Math.round(x.saldate * 100 / x.n)) : 0;
             var h = '<div class="riga1"><span class="cat">' + esc(x.cat) + '</span>';
@@ -511,12 +652,34 @@ _PAGINA = r"""<!DOCTYPE html>
         if (x.tag) extra.push('🏷️ ' + esc(x.tag));
         if (extra.length) h += '<br>' + extra.join(' · ');
         h += '</div>';
-        var etichette = { registrata: '✔️ Registrata', non_registrata: '❌ Non registrata', prevista: 'Prevista' };
-        j.date.forEach(function(r) {
-            h += '<div class="dt"><span>' + esc(r.data) + '</span><span class="st-' + r.stato + '">' + etichette[r.stato] + '</span><span>€ ' + esc(r.imp_str) + '</span></div>';
-        });
+        rate = j.date;
+        h += '<div class="btns"><button class="btn ok" onclick="apriRate()">📋 Rate (' + rate.length + ')</button></div>';
+        h += '<div class="btns"><button class="btn ok" onclick="apriModifica()">✏️ Modifica</button><button class="btn ok" onclick="apriProlunga()">📅 Prolunga</button></div>';
         h += '<div class="btns"><button class="btn no" onclick="chiudi()">Chiudi</button><button class="btn del" onclick="elimina()">🗑️ Cancella</button></div>';
         mostra(h);
+    }
+    var rate = [];
+    function chiudiRate() {
+        var v = $('veloRate');
+        if (v) v.remove();
+    }
+    function apriRate() {
+        chiudiRate();
+        var etichette = { registrata: '✔️ Registrata', non_registrata: '❌ Non registrata', prevista: 'Prevista' };
+        var righe = rate.map(function(r) {
+            return '<div class="dt"' + (r.stato === 'prevista' ? ' data-prevista="1"' : '') + '><span>' + esc(r.data) + '</span><span class="st-' + r.stato + '">' + etichette[r.stato] + '</span><span>€ ' + esc(r.imp_str) + '</span></div>';
+        }).join('');
+        var v = document.createElement('div');
+        v.id = 'veloRate';
+        v.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;padding:16px;z-index:900';
+        v.innerHTML = '<div style="background:var(--surface);border:1px solid var(--border);border-radius:16px;width:100%;max-width:480px;max-height:85vh;display:flex;flex-direction:column;padding:14px">'
+            + '<h3 style="margin-bottom:8px">📋 Rate (' + rate.length + ')</h3>'
+            + '<div id="listaRate" style="overflow:auto;flex:1;min-height:0">' + righe + '</div>'
+            + '<div class="btns"><button class="btn no" onclick="chiudiRate()">Chiudi</button></div></div>';
+        v.addEventListener('click', function(e) { if (e.target === v) chiudiRate(); });
+        document.body.appendChild(v);
+        var lista = $('listaRate'), prima = lista.querySelector('[data-prevista]');
+        if (prima) lista.scrollTop = prima.offsetTop - lista.offsetTop - lista.clientHeight / 2;
     }
     var inAttesaConferma = null;
     function apriModalConferma(testo, fn) {
@@ -537,7 +700,7 @@ _PAGINA = r"""<!DOCTYPE html>
         if (!aperta) return;
         var r = aperta;
         var testo = 'Cancellare la ricorrenza "' + r.cat + '"?';
-        if (r.voci_registrate) testo += '\n\nVerranno eliminate anche ' + r.voci_registrate + ' spese già registrate.';
+        if (r.voci_registrate) testo += '\n\nVerranno eliminate anche ' + r.voci_registrate + ' spese collegate, comprese quelle future.';
         apriModalConferma(testo, async function() {
             var j = await chiama('/api/ricorrenze/elimina', { ids: [r.id] });
             if (!j) return;
@@ -545,6 +708,97 @@ _PAGINA = r"""<!DOCTYPE html>
         });
     }
 
+    function opzioni(lista, scelta) {
+        if (scelta && lista.indexOf(scelta) < 0) lista = lista.concat([scelta]);
+        return lista.map(function(v) { return '<option value="' + esc(v) + '"' + (v === scelta ? ' selected' : '') + '>' + esc(v || '(nessuno)') + '</option>'; }).join('');
+    }
+    function apriModifica() {
+        var x = aperta;
+        if (!x) return;
+        var campoH = function(id, etichetta, corpo) { return '<div class="campo"><label>' + etichetta + '</label>' + corpo + '</div>'; };
+        var testo = function(id, v, tipo) { return '<input id="' + id + '" type="' + (tipo || 'text') + '" value="' + esc(v) + '" autocomplete="off">'; };
+        var scelta = function(id, lista, v) { return '<select id="' + id + '">' + opzioni(lista, v) + '</select>'; };
+        var h = '<h3>✏️ Modifica ricorrenza</h3>';
+        h += campoH('mCat', 'Categoria', scelta('mCat', DATI.categorie.map(function(c) { return c.nome; }), x.cat));
+        h += campoH('mDesc', 'Descrizione', testo('mDesc', x.testo));
+        h += '<div class="due">' + campoH('mImp', 'Importo (€)', testo('mImp', x.imp.toFixed(2).replace('.', ',')));
+        h += campoH('mTipo', 'Entrata/Uscita', scelta('mTipo', ['Uscita', 'Entrata'], x.tipo_voce)) + '</div>';
+        h += '<div class="due">' + campoH('mConto', 'Conto', scelta('mConto', [''].concat(DATI.conti), x.conto));
+        h += campoH('mMet', 'Metodo', scelta('mMet', [''].concat(DATI.metodi), x.metodo)) + '</div>';
+        h += campoH('mTag', 'Tag', testo('mTag', x.tag));
+        h += '<div class="due">' + campoH('mPer', 'Periodo', scelta('mPer', ['Ogni giorno', 'Ogni mese', 'Ogni anno'], x.periodo));
+        h += campoH('mN', 'Ripetizioni', testo('mN', x.n, 'number')) + '</div>';
+        h += campoH('mData', 'Data inizio', testo('mData', x.inizio.split('-').reverse().join('-'), 'date'));
+        h += '<label class="chk"><input type="checkbox" id="mPassate"> Applica anche alle scadenze passate</label>';
+        h += '<div class="btns"><button class="btn no" onclick="chiudi()">Annulla</button><button class="btn ok" onclick="salvaModifica()">Salva</button></div>';
+        mostra(h);
+    }
+    function salvaModifica() {
+        var corpo = {
+            azione: 'modifica', id: aperta.id, cat: $('mCat').value, desc: $('mDesc').value,
+            imp: $('mImp').value, tipo_voce: $('mTipo').value, conto: $('mConto').value,
+            metodo: $('mMet').value, tag: $('mTag').value, periodo: $('mPer').value,
+            n: $('mN').value, data_inizio: $('mData').value, anche_passate: $('mPassate').checked
+        };
+        apriModalConferma('Applicare le modifiche alla ricorrenza?', async function() {
+            if (!await chiama('/api/ricorrenze/crea', corpo)) return;
+            chiudi(); msg('Ricorrenza modificata'); carica();
+        });
+    }
+    function apriProlunga() {
+        var x = aperta;
+        if (!x) return;
+        var h = '<h3>📅 Prolunga ' + esc(x.cat) + '</h3>';
+        h += '<div class="campo"><label>Scadenze da aggiungere</label><input id="pQ" type="number" min="1" value="12"></div>';
+        h += '<div class="campo"><label>Nuovo importo (€)</label><input id="pImp" type="text" inputmode="decimal" value="' + esc(x.imp.toFixed(2).replace('.', ',')) + '"></div>';
+        h += '<div class="btns"><button class="btn no" onclick="chiudi()">Annulla</button><button class="btn ok" onclick="salvaProlunga()">Aggiungi</button></div>';
+        mostra(h);
+    }
+    function salvaProlunga() {
+        var corpo = { azione: 'prolunga', id: aperta.id, quante: $('pQ').value, imp: $('pImp').value };
+        apriModalConferma('Aggiungere ' + corpo.quante + ' scadenze? Quelle esistenti non cambiano.', async function() {
+            if (!await chiama('/api/ricorrenze/crea', corpo)) return;
+            chiudi(); msg('Ricorrenza prolungata'); carica();
+        });
+    }
+    var COLONNE = [['Stato','stato'],['Categoria','cat'],['Conto','conto'],['Metodo','metodo'],['Tag','tag'],['Tipo','tipo_voce'],['Importo','imp_str'],['Frequenza','periodo'],['Durata','n'],['Saldate','saldate'],['Data Inizio','inizio'],['Data Fine','fine'],['Importo Totale','totale_str'],['Contabilizzato','contab_str'],['Residuo','residuo_str']];
+    var STATI = { attiva: 'In essere', in_scadenza: 'In scadenza', scaduta: 'Scaduta' };
+    function valore(x, k) { return String(k === 'stato' ? STATI[x.stato] : x[k]); }
+    function testoEsporta() {
+        var t = 'LISTA RICORRENZE PROGRAMMATE - ' + DATI.oggi.split('-').reverse().join('-') + '\n';
+        DATI.ricorrenze.forEach(function(x) {
+            t += '\n' + x.cat + ' (' + STATI[x.stato] + ')\n';
+            COLONNE.slice(2).forEach(function(c) { if (valore(x, c[1])) t += '  ' + c[0] + ': ' + valore(x, c[1]) + '\n'; });
+        });
+        return t + '\nImpatto mensile stimato: ' + DATI.impatto_segno + ' € ' + DATI.impatto_str + '\n';
+    }
+    function scarica(nome, contenuto, tipo) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([contenuto], { type: tipo }));
+        a.download = nome;
+        document.body.appendChild(a); a.click(); a.remove();
+    }
+    function scaricaTesto() { scarica('Ricorrenze_' + DATI.oggi + '.txt', testoEsporta(), 'text/plain;charset=utf-8'); }
+    async function scaricaExcel() {
+        var j = await chiama('/api/ricorrenze/crea', { azione: 'excel' });
+        if (!j) return;
+        var b = atob(j.dati), a = new Uint8Array(b.length);
+        for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+        scarica(j.nome, a, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    }
+    function stampa() {
+        var w = window.open('', '_blank');
+        if (!w) { msg('Finestra di stampa bloccata dal browser', true); return; }
+        w.document.write('<title>Ricorrenze</title><pre style="font-size:12px;white-space:pre-wrap">' + esc(testoEsporta()) + '</pre>');
+        w.document.close(); w.focus(); w.print();
+    }
+    function apriEsporta() {
+        if (!DATI || !DATI.ricorrenze.length) { msg('Nulla da esportare', true); return; }
+        var h = '<h3>Anteprima esportazione</h3><pre style="max-height:50vh;overflow:auto;font-size:0.75em;white-space:pre-wrap">' + esc(testoEsporta()) + '</pre>';
+        h += '<div class="btns"><button class="btn ok" onclick="scaricaTesto()">Testo</button><button class="btn ok" onclick="scaricaExcel()">Excel</button><button class="btn ok" onclick="stampa()">Stampa / PDF</button></div>';
+        h += '<div class="btns"><button class="btn no" onclick="chiudi()">Chiudi</button></div>';
+        mostra(h);
+    }
     function impostaTipo(t) {
         tipoVoce = t;
         $('tU').className = 'u' + (t === 'Uscita' ? ' on' : '');
@@ -671,7 +925,8 @@ _PAGINA = r"""<!DOCTYPE html>
     <button class="theme-toggle" id="themeBtn" onclick="toggleTheme()" title="Cambia tema">🌙</button>
 </header>
 <main>
-    <div class="riepilogo"><span>Impatto mensile stimato (ricorrenze mensili)</span><b id="impatto">–</b></div>
+    <div class="riepilogo"><span>Impatto mensile stimato</span><b id="impatto">–</b></div>
+    <div class="legenda"><span style="color:var(--red)">● In essere</span><span style="color:#e6b800">● In scadenza (30 gg)</span><span style="color:var(--green)">● Scadute</span><button type="button" onclick="apriEsporta()">💾 Esporta</button></div>
     <div id="elenco"></div>
 </main>
 <button id="fab" onclick="apriNuova()" title="Nuova ricorrenza">＋</button>

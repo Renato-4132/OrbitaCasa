@@ -4,6 +4,7 @@
 import os
 import json
 import datetime
+import re
 import tkinter as tk
 from tkinter import ttk, filedialog
 from moduli.modello_spesa import campo
@@ -504,7 +505,57 @@ def export_storico_totale(self):
     self.show_export_preview(text, default_filename="Report_Storico_Allargato.txt")
 
 # Finestra di Anteprima, Salvataggio e Stampa del Report Testuale
-def show_export_preview(self, content, default_filename=None, csv_data=None):
+def crea_excel_tabella(file, intestazioni, righe):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    def converti(v):
+        if isinstance(v, (int, float)):
+            return v, "General"
+        t = str(v).strip()
+        if re.fullmatch(r"[+-]?(\d{1,3}(\.\d{3})+|\d+),\d{2}( ?€)?", t):
+            numero = float(t.replace("€", "").strip().replace(".", "").replace(",", "."))
+            return numero, '#,##0.00 "€"' if "€" in t else "#,##0.00"
+        if re.fullmatch(r"\d{2}-\d{2}-\d{4}", t):
+            try:
+                return datetime.datetime.strptime(t, "%d-%m-%Y").date(), "DD-MM-YYYY"
+            except ValueError:
+                pass
+        if re.fullmatch(r"0|[1-9]\d{0,8}", t):
+            return int(t), "0"
+        return ILLEGAL_CHARACTERS_RE.sub("", str(v)), None
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Esportazione"
+    larghezze = {}
+    for n, riga in enumerate([intestazioni, *righe], 1):
+        for j, v in enumerate(riga, 1):
+            cella = ws.cell(n, j)
+            valore, formato = (ILLEGAL_CHARACTERS_RE.sub("", str(v)), None) if n == 1 else converti(v)
+            if valore != "":
+                cella.value = valore
+                if formato is None:
+                    cella.data_type = "s"
+                else:
+                    cella.number_format = formato
+            if n > 1 or len(intestazioni) > 1:
+                larghezze[j] = max(larghezze.get(j, 8), min(len(str(v)) + 3, 45))
+            if n == 1:
+                cella.font = Font(bold=True, color="FFFFFF")
+                cella.fill = PatternFill("solid", fgColor="2C3E50")
+                cella.alignment = Alignment(horizontal="center")
+    for j, larghezza in larghezze.items():
+        ws.column_dimensions[get_column_letter(j)].width = larghezza
+    if len(intestazioni) > 1:
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+    wb.save(file)
+
+
+def show_export_preview(self, content, default_filename=None, dati_excel=None):
     if hasattr(self, '_export_preview_win') and self._export_preview_win and self._export_preview_win.winfo_exists():
         self._export_preview_win.lift()
         self._export_preview_win.focus_force()
@@ -553,16 +604,15 @@ def show_export_preview(self, content, default_filename=None, csv_data=None):
             except Exception as e:
                 self.show_custom_warning("Errore", f"Impossibile creare il PDF: {e}")
 
-    def save_as_csv():
-        import csv
-        intest, righe = csv_data
-        nome = os.path.splitext(default_filename or "Esportazione")[0] + ".csv"
+    def save_as_excel():
+        intest, righe = dati_excel
+        nome = os.path.splitext(default_filename or "Esportazione")[0] + ".xlsx"
         file = filedialog.asksaveasfilename(
-            defaultextension=".csv",
-            filetypes=[("File CSV", "*.csv")],
+            defaultextension=".xlsx",
+            filetypes=[("File Excel", "*.xlsx")],
             initialdir=EXPORT_FILES,
             initialfile=nome,
-            title="Salva come CSV",
+            title="Salva come Excel",
             confirmoverwrite=False,
             parent=preview)
         if not file:
@@ -571,17 +621,11 @@ def show_export_preview(self, content, default_filename=None, csv_data=None):
                 "Sovrascrivere file?",
                 f"Il file '{os.path.basename(file)}' \nesiste già. Vuoi sovrascriverlo?"):
             return
-        def pulisci(v):
-            v = str(v)
-            return "'" + v if v and v[0] in "=+-@\t\r" else v
         try:
-            with open(file, "w", encoding="utf-8-sig", newline="") as f:
-                w = csv.writer(f, delimiter=";")
-                w.writerow(intest)
-                w.writerows([[pulisci(v) for v in riga] for riga in righe])
-            self.show_custom_info("Successo", f"CSV creato correttamente:\n{os.path.basename(file)}")
+            crea_excel_tabella(file, intest, righe)
+            self.show_custom_info("Successo", f"Excel creato correttamente:\n{os.path.basename(file)}")
         except Exception as e:
-            self.show_custom_warning("Errore", f"Impossibile creare il CSV: {e}")
+            self.show_custom_warning("Errore", f"Impossibile creare il file Excel: {e}")
 
     preview = tk.Toplevel(self, bg=self.COLOR_TOPLEVEL)
     preview.transient(self)
@@ -653,7 +697,7 @@ def show_export_preview(self, content, default_filename=None, csv_data=None):
     for testo, ico, cmd, side in [
         ("  Salva TXT ", "salva", save_file, tk.LEFT),
         ("  Salva PDF ", "salva", save_as_pdf, tk.LEFT),
-        *([("  Salva Excel", "salva", save_as_csv, tk.LEFT)] if csv_data else []),
+        *([("  Salva Excel", "salva", save_as_excel, tk.LEFT)] if dati_excel else []),
         ("  Stampa ", "stampa", lambda: self._stampa_lista_diretta(content, self.show_custom_warning), tk.LEFT),
         ("  Chiudi ", "chiudi", preview.destroy, tk.RIGHT),
     ]:

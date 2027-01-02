@@ -7,6 +7,7 @@ import datetime
 from moduli.modello_spesa import campo
 from moduli.mappa_conti_trasferimenti import costruisci_mappa_conti_da_trasferimenti, conto_da_mappa
 from moduli.web_utils import _fmt_it
+from moduli.modifica_ricorrenza import _genera_date
 
 _CSS_GRAFICI = r""":root { --orange:#eb6834; }
 :root.light { --orange:#d85a28; }
@@ -637,35 +638,6 @@ def pagina_grafici_web(self, conto_filtro="", anno=None):
 # Html Genera la pagina web delle scadenze/ricorrenze del mese corrente
 def html_scadenze_mese(self):
     import datetime
-    def calcola_data_fine(data_inizio, n_volte, periodo):
-        if not data_inizio or not isinstance(n_volte, int) or n_volte < 1:
-            return "N/D"
-        periodo = periodo.lower().strip()
-        if periodo == "ogni giorno":
-            data_fine_obj = data_inizio + datetime.timedelta(days=n_volte - 1)
-        elif periodo == "ogni mese":
-            total_months = data_inizio.month + n_volte - 1
-            anno_fine = data_inizio.year + (total_months - 1) // 12
-            mese_fine = (total_months - 1) % 12 + 1
-            giorno_inizio = data_inizio.day
-            try:
-                data_fine_obj = datetime.date(anno_fine, mese_fine, giorno_inizio)
-            except ValueError:
-                if mese_fine == 12:
-                    primo_giorno_mese_successivo = datetime.date(anno_fine + 1, 1, 1)
-                else:
-                    primo_giorno_mese_successivo = datetime.date(anno_fine, mese_fine + 1, 1)
-                ultimo_giorno_mese_fine = (primo_giorno_mese_successivo - datetime.timedelta(days=1)).day
-                data_fine_obj = datetime.date(anno_fine, mese_fine, ultimo_giorno_mese_fine)
-        elif periodo == "ogni anno":
-            anno_fine = data_inizio.year + n_volte - 1
-            try:
-                data_fine_obj = data_inizio.replace(year=anno_fine)
-            except ValueError:
-                data_fine_obj = data_inizio.replace(year=anno_fine, day=28)
-        else:
-            return "N/D"
-        return data_fine_obj.strftime("%d-%m-%Y")
     oggi = datetime.date.today()
     mese_corrente = oggi.month
     anno_corrente = oggi.year
@@ -703,26 +675,12 @@ def html_scadenze_mese(self):
             tipo_voce = dati.get("tipo_voce", "N/D")
             importo_base = float(str(dati.get("imp", "0")).replace(",", "."))
             date_nel_mese = []
-            for i in range(n):
-                if ric_type == "ogni mese":
-                    mese = (data_inizio.month - 1 + i) % 12 + 1
-                    anno = data_inizio.year + (data_inizio.month - 1 + i) // 12
-                    giorno = min(
-                        data_inizio.day,
-                        [31, 29 if anno % 4 == 0 and (anno % 100 != 0 or anno % 400 == 0) else 28,
-                         31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mese - 1]
-                    )
-                    data_movimento = datetime.date(anno, mese, giorno)
-                elif ric_type == "ogni anno":
-                    try:
-                        data_movimento = data_inizio.replace(year=data_inizio.year + i)
-                    except ValueError:
-                        data_movimento = data_inizio.replace(year=data_inizio.year + i, day=28)
-                else:
-                    data_movimento = data_inizio + datetime.timedelta(days=i)
+            date_serie = ([datetime.datetime.strptime(x, "%d-%m-%Y").date() for x in dati.get("date_list") or []]
+                          or _genera_date(data_inizio, dati.get("tipo", ""), n))
+            for i, data_movimento in enumerate(date_serie):
                 if data_movimento.month == mese_corrente and data_movimento.year == anno_corrente:
                     date_nel_mese.append((i + 1, data_movimento))
-            data_fine_serie = calcola_data_fine(data_inizio, n, ric_type)
+            data_fine_serie = date_serie[-1].strftime("%d-%m-%Y") if date_serie else "N/D"
             for indice, data_movimento in date_nel_mese:
                 voce_trovata = False
                 importo_effettivo = importo_base

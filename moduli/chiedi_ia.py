@@ -12,6 +12,7 @@ from tkinter import ttk, filedialog
 from moduli.modello_spesa import campo
 from moduli.spinner_animato import crea_spinner_animato
 from moduli.mappa_conti_trasferimenti import e_trasferimento_virtuale
+from moduli.modifica_ricorrenza import _genera_date
 
 def _crea_periodi(oggi):
     lun_corrente = oggi - datetime.timedelta(days=oggi.weekday())
@@ -97,21 +98,9 @@ def _blocco_scadenze_ricorrenti_mese(self, oggi, _fmt_it):
             descrizione_base = dati.get("desc", "—")
             tipo_voce = dati.get("tipo_voce", "N/D")
             importo_base = float(str(dati.get("imp", "0")).replace(",", "."))
-            for i in range(n):
-                if ric_type == "ogni mese":
-                    mese = (data_inizio.month - 1 + i) % 12 + 1
-                    anno = data_inizio.year + (data_inizio.month - 1 + i) // 12
-                    giorno = min(data_inizio.day,
-                        [31, 29 if anno % 4 == 0 and (anno % 100 != 0 or anno % 400 == 0) else 28,
-                         31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mese - 1])
-                    data_movimento = datetime.date(anno, mese, giorno)
-                elif ric_type == "ogni anno":
-                    try:
-                        data_movimento = data_inizio.replace(year=data_inizio.year + i)
-                    except ValueError:
-                        data_movimento = data_inizio.replace(year=data_inizio.year + i, day=28)
-                else:
-                    data_movimento = data_inizio + datetime.timedelta(days=i)
+            date_serie = ([datetime.datetime.strptime(x, "%d-%m-%Y").date() for x in dati.get("date_list") or []]
+                          or _genera_date(data_inizio, dati.get("tipo", ""), n))
+            for i, data_movimento in enumerate(date_serie):
                 if data_movimento.month != mese_corrente or data_movimento.year != anno_corrente:
                     continue
                 voce_trovata = False
